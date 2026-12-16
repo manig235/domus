@@ -331,10 +331,12 @@ function validateNew() {
 function renderAccountChips() {
   const opts = [{ id: "auto", label: "Claude", meta: "auto account" }];
   (state.accounts || []).forEach((a) => opts.push({ id: String(a.number), label: `Claude #${a.number}`, meta: a.label }));
-  opts.push({ id: "shell", label: "Shell only" });
+  opts.push({ id: "codex", label: "Codex" }, { id: "gemini", label: "Gemini" }, { id: "shell", label: "Shell only" });
   $("#account-chips").innerHTML = opts.map((o) => `<button type="button" class="chip" data-acc="${esc(o.id)}" aria-pressed="${o.id === form.account}">${esc(o.label)}${o.meta ? ` <span class="meta">${esc(o.meta)}</span>` : ""}</button>`).join("");
   const hint = {
     auto: "Runs cswap run: the folder's mapped account, or your default.",
+    codex: "Runs Codex CLI.",
+    gemini: "Runs Gemini CLI.",
     shell: "A plain login shell, no Claude.",
   };
   $("#account-msg").textContent = hint[form.account] || `Runs cswap run ${form.account}.`;

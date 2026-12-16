@@ -247,7 +247,7 @@ def api_dirs():
 class NewSession(BaseModel):
     name: str
     dir: str = "~"
-    account: str = "auto"  # "auto" | "<slot number>" | "shell"
+    account: str = "auto"  # "auto" | "<slot number>" | "codex" | "gemini" | "shell"
 
 
 @app.post("/api/sessions")
@@ -265,6 +265,12 @@ def api_create(body: NewSession):
     shell = os.environ.get("SHELL", "/bin/bash")
     if body.account == "shell":
         command = f"exec {shlex.quote(shell)} -l"
+    elif body.account in ("codex", "gemini"):
+        # The service's PATH may lack ~/.local/bin, so look there too.
+        exe = shutil.which(body.account) or shutil.which(body.account, path=str(HOME / ".local/bin"))
+        if not exe:
+            raise HTTPException(400, f"{body.account} is not installed on this PC.")
+        command = f"{shlex.quote(exe)}; exec {shlex.quote(shell)} -l"
     else:
         cswap = shlex.quote(CSWAP) + " run"
         if body.account != "auto":
