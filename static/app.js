@@ -293,6 +293,16 @@ async function loadSessions() {
     const { sessions, windowsLocal: local } = await api("/api/sessions");
     if (local) showWindowsTools();
     state.sessions = sessions;
+    if (desk.built) {
+      const live = new Set(sessions.map((s) => s.name));
+      let changed = false;
+      for (const p of desk.panes) {
+        const count = p.stack.length;
+        p.stack = p.stack.filter((entry) => !entry.name || live.has(entry.name));
+        if (count !== p.stack.length) changed = true;
+      }
+      if (changed) saveLayout();
+    }
     renderDesk();
     updateTermSubtitle();
     updateSteer();
@@ -724,7 +734,7 @@ async function createSession() {
     });
     closeSheet();
     await loadSessions();
-    // desktop: a new session takes an empty pane, else the pane opened/focused longest ago
+    // Use an empty pane first, then stack over the least recently active pane.
     if (desk.on) placeIn(subTarget(null) || desk.panes[desk.focused], name); else openSession(name);
   } catch (err) {
     toast(err.message, "negative", 4000);
@@ -2251,9 +2261,29 @@ function openSessions() {
   return [...(state.current ? [M] : []), ...(SUBV.past?.sub ? [SUBV] : [])];
 }
 
+// Store lightweight references only. A hidden entry has no socket or transcript poll.
+const STACK_DEPTH = 6;
+const entryKey = (x) => x.name ? "live:" + x.name : (x.past.sub ? "sub:" : "past:") + conversationKey(x.past);
+const currentEntry = (p) => ({ name: p.s.name, mode: p.s.mode, past: p.s.past, slot: p.slot });
+const occupied = (p) => !!(p.s.name || p.s.past);
+
+function savedEntry(x, i) {
+  if (!x) return null;
+  const slot = Number.isInteger(x.slot) && x.slot >= 0 && x.slot < 4 && x.slot % desk.preset === i ? x.slot : i;
+  if (typeof x.name === "string" && NAME_RE.test(x.name)) {
+    return { name: x.name, mode: x.mode === "term" ? "term" : "chat", past: null, slot };
+  }
+  const sp = x.past;
+  if (!sp || !AGENTS.includes(sp.agent) || !(sp.sub ? SUB_ID_RE : ID_RE).test(sp.id || "")) return null;
+  return { name: null, mode: "chat", slot, past: {
+    agent: sp.agent, id: sp.id, title: String(sp.title || ""), cwd: String(sp.cwd || ""),
+    host: sp.host, profile: sp.profile, profileLabel: sp.profileLabel, ...(sp.sub ? { sub: true } : {}),
+  } };
+}
+
 function saveLayout() {
   localStorage.setItem(DESK_KEY, JSON.stringify({
-    preset: desk.preset, focused: desk.focused, panes: desk.panes.map((p) => ({ name: p.s.name, mode: p.s.mode, past: p.s.past })),
+    preset: desk.preset, focused: desk.focused, panes: desk.panes.map((p) => ({ ...currentEntry(p), stack: p.stack })),
   }));
 }
 
@@ -2270,6 +2300,10 @@ function buildDesk() {
     root.setAttribute("aria-label", `Pane ${i + 1}`);
     root.innerHTML = `
       <header class="pane-head">
+        <div class="pane-stack" hidden>
+          <button type="button" data-back>${I.back}</button>
+          <label><span></span><select aria-label="Session stack for pane ${i + 1}"></select></label>
+        </div>
         <div class="pane-title"><span class="pane-name"></span><button type="button" class="icon-btn" data-rename aria-label="Rename" title="Rename">${I.edit}</button><span class="pane-tags"></span></div>
         <div class="pane-actions">
           <select class="sel pane-model" aria-label="Model of pane ${i + 1}" title="Model for this session only" hidden></select>
@@ -2294,7 +2328,7 @@ function buildDesk() {
         <button type="button" class="icon-btn solid" data-go aria-label="Send">${I.send}</button>
       </div>`;
     const q = (s) => $(s, root);
-    const p = { i, root };
+    const p = { i, root, slot: i, stack: [] };
     p.s = new Sess(
       { term: q(".pane-term"), chat: q(".chat"), list: q(".chat-list"), foot: q(".chat-foot"), compose: q("textarea"), status: q(".term-status"), chips: q(".up-chips") },
       {
@@ -2305,13 +2339,18 @@ function buildDesk() {
       },
     );
     const sv = (Array.isArray(saved.panes) && saved.panes[i]) || {};
-    p.s.name = NAME_RE.test(sv.name || "") ? sv.name : null;
-    p.s.mode = sv.mode === "term" ? "term" : "chat";
-    const sp = sv.past;
-    if (!p.s.name && sp && AGENTS.includes(sp.agent) && (sp.sub ? SUB_ID_RE : ID_RE).test(sp.id || "")) {
-      p.s.past = { agent: sp.agent, id: sp.id, title: String(sp.title || ""), cwd: String(sp.cwd || ""),
-        host: sp.host, profile: sp.profile, profileLabel: sp.profileLabel, ...(sp.sub ? { sub: true } : {}) };
+    const top = savedEntry(sv, i);
+    if (top) {
+      p.slot = top.slot;
+      p.s.name = top.name;
+      p.s.mode = top.mode;
+      p.s.past = top.past;
     }
+    if (Array.isArray(sv.stack)) {
+      p.stack = sv.stack.slice(0, 4 * STACK_DEPTH - 1).map((x) => savedEntry(x, i)).filter(Boolean);
+    }
+    q("[data-back]").addEventListener("click", () => recallPane(p, 0));
+    q(".pane-stack select").addEventListener("change", (e) => recallPane(p, Number(e.target.value)));
     p.s.loadDraft();
     q("[data-go]").addEventListener("click", () => { p.s.sendCompose(true); p.s.el.compose.focus(); });
     q(".seg").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) setPaneMode(p, b.dataset.mode); });
@@ -2368,7 +2407,7 @@ async function setPaneMode(p, mode) {
   let fresh = false;
   if (!s.term) { await fontsReady; if (!s.term) { s.initTerm(); fresh = true; } }
   requestAnimationFrame(() => {
-    if (s.mode !== "term" || !s.name) return;
+    if (!desk.on || p.i >= desk.preset || s.mode !== "term" || !s.name) return;
     s.fitNow();
     if (fresh && s.ws) { s.retry = 0; s.connect(); } // output was dropped while there was no terminal: re-attach to redraw
     else if (s.ws) s.send({ t: "r", ...s.size }); // showing the terminal claims the window size
@@ -2404,28 +2443,71 @@ function popOut(p) {
   assignPane(p, null);
 }
 
+function recallPane(p, index) {
+  const entry = p.stack[index];
+  if (!entry) return;
+  assignPane(p, entry.name, entry.mode, entry.past);
+  focusPane(p.i);
+}
+
 function assignPane(p, name, mode, past = null) {
+  if (!name && !past) {
+    // Closing, ending, or popping out consumes just the top entry.
+    displayEntry(p, p.stack.shift());
+  } else {
+    const key = entryKey({ name, past });
+    if (occupied(p) && entryKey(currentEntry(p)) === key) return;
+    let previous;
+    for (const q of desk.panes) {
+      const index = q.stack.findIndex((x) => entryKey(x) === key);
+      if (index >= 0) previous = q.stack.splice(index, 1)[0];
+      if (q !== p && occupied(q) && entryKey(currentEntry(q)) === key) {
+        previous = currentEntry(q);
+        displayEntry(q, q.stack.shift());
+      }
+    }
+    if (occupied(p)) p.stack.unshift(currentEntry(p));
+    const slot = previous && previous.slot % desk.preset === p.i ? previous.slot : p.i;
+    // Folding several panes together preserves each pane's own history allowance.
+    let count = 1;
+    p.stack = p.stack.filter((x) => x.slot !== slot || ++count <= STACK_DEPTH);
+    displayEntry(p, { name, past, slot, mode: mode || previous?.mode || (name ? defaultMode(name) : "chat") });
+  }
+  p.used = Date.now();
+  saveLayout();
+  renderDesk();
+}
+
+function releaseEntry(p) {
   const s = p.s;
   s.disconnect();
+  if (s.name && s.uploads.length) s.insertAtCursor(s.uploads.map((u) => u.path).join(" ") + " ");
   s.clearUploads();
   s.resetChat();
   if (s.term) s.term.reset();
+  s.name = s.past = null;
+}
+
+function loadEntry(p, entry) {
+  const { name = null, mode, past = null, slot = p.i } = entry || {};
+  const s = p.s;
+  p.slot = slot;
   s.name = name;
   s.past = name || !past ? null : (({ info, ...rest }) => rest)(past); // info: a subagent's bubble data, shown until the first load
   s.mode = past ? "chat" : mode || (name ? defaultMode(name) : s.mode);
   s.loadDraft();
   if (s.past?.sub) s.subInfo = past.info || null;
   if (name) desk.alerts.delete(name);
-  p.used = Date.now();
+}
+
+function displayEntry(p, entry) {
+  releaseEntry(p);
+  loadEntry(p, entry);
   showPane(p);
-  saveLayout();
-  renderDesk();
 }
 
 function placeIn(p, name, mode) {
   if (!NAME_RE.test(name || "")) return;
-  // a session lives in one pane at a time: dragging it elsewhere moves it
-  for (const q of desk.panes) if (q !== p && q.s.name === name) assignPane(q, null);
   if (p.s.name !== name) assignPane(p, name, mode);
   else if (mode && mode !== p.s.mode) setPaneMode(p, mode);
   focusPane(p.i, true);
@@ -2495,30 +2577,49 @@ function focusPane(i, focusInput) {
   desk.panes.forEach((p) => p.root.classList.toggle("focused", p.i === i));
   const p = desk.panes[i];
   if (p.s.name && desk.alerts.delete(p.s.name)) renderDesk();
-  if (focusInput) (p.s.mode === "term" && p.s.term ? p.s.term : p.s.el.compose).focus();
+  if (focusInput && p.s.name) (p.s.mode === "term" && p.s.term ? p.s.term : p.s.el.compose).focus();
 }
 
-// shrinking keeps the most recently used panes (last turn or last focus); a kept pane outside the new layout swaps
-// into the slot of a dropped one, so kept panes stay where they were when they can (the dropped one stays hidden there)
-function keepRecent(n) {
+// Remember the original slot when folding, so a 4 → 1 → 4 round trip restores
+// the same groups. A stack built in a single pane can also be split from scratch.
+function redistribute(n) {
+  const groups = Array.from({ length: n }, () => []);
+  const focused = desk.panes[desk.focused];
+  const focusKey = occupied(focused) && entryKey(currentEntry(focused));
   const recent = (q) => Math.max(lastTalk(q), (q.used || 0) / 1000);
-  const shown = desk.panes.slice(0, desk.preset);
-  const keep = new Set([...shown].sort((a, b) => recent(b) - recent(a)).slice(0, n));
-  const free = shown.slice(0, n).filter((q) => !keep.has(q));
-  const snap = (q) => ({ name: q.s.name, mode: q.s.mode, past: q.s.past, used: q.used });
-  const put = (q, x) => { assignPane(q, x.name, x.mode, x.name ? null : x.past); q.used = x.used; };
-  for (const k of shown.slice(n).filter((q) => keep.has(q))) {
-    const d = free.shift();
-    const a = snap(k), b = snap(d);
-    if (d.i === desk.focused || k.i === desk.focused) desk.focused = d.i;
-    put(d, a);
-    put(k, b);
+  const order = [...desk.panes].sort((a, b) => Number(b === focused) - Number(a === focused) || recent(b) - recent(a));
+  const lists = order.map((p) => occupied(p) ? [currentEntry(p), ...p.stack] : p.stack);
+  // Deal the visible entries first, then one history level at a time.
+  for (let level = 0; level < Math.max(...lists.map((xs) => xs.length)); level++) {
+    for (const list of lists) {
+      const entry = list[level];
+      if (entry) groups[entry.slot % n].push(entry);
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    if (groups[i].length) continue;
+    // Split the largest stack in alternating order, leaving its top in place.
+    const donor = groups.reduce((a, b) => a.length >= b.length ? a : b);
+    if (donor.length < 2) break;
+    groups[groups.indexOf(donor)] = donor.filter((_, k) => k % 2 === 0);
+    groups[i] = donor.filter((_, k) => k % 2 === 1).map((x) => ({ ...x, slot: i }));
+  }
+  desk.preset = n;
+  if (focusKey) desk.focused = Math.max(0, groups.findIndex((g) => g.length && entryKey(g[0]) === focusKey));
+  // Release moving sessions before loading their drafts into new destinations.
+  for (const p of desk.panes) {
+    const top = groups[p.i]?.[0];
+    if (occupied(p) && (!top || entryKey(top) !== entryKey(currentEntry(p)))) releaseEntry(p);
+  }
+  for (const p of desk.panes) {
+    const [top, ...stack] = groups[p.i] || [];
+    p.stack = stack;
+    if (!occupied(p)) loadEntry(p, top);
   }
 }
 
 function setPreset(n) {
-  if (n < desk.preset) keepRecent(n);
-  desk.preset = n;
+  if (n !== desk.preset || desk.panes.slice(n).some(occupied)) redistribute(n);
   desk.focused = Math.min(desk.focused, n - 1);
   $("#desk-grid").dataset.n = n;
   document.querySelectorAll("[data-preset]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.preset === n)));
@@ -2529,6 +2630,23 @@ function setPreset(n) {
 }
 
 function renderPaneHead(p) {
+  const stack = $(".pane-stack", p.root);
+  stack.hidden = !p.stack.length;
+  const close = $("[data-x]", p.root);
+  close.title = p.stack.length ? "Close and show previous session" : "Close pane (the session keeps running)";
+  if (p.stack.length) {
+    stack.title = "Choose a previous session";
+    const labels = p.stack.map((x) => x.name || x.past.title || x.past.id);
+    const back = $("[data-back]", stack);
+    back.title = `Previous · ${labels[0]} (Alt+Backquote)`;
+    back.setAttribute("aria-label", `Back to ${labels[0]}`);
+    $("span", stack).textContent = p.stack.length + 1;
+    const select = $("select", stack);
+    const html = '<option disabled selected>Previous sessions</option>' +
+      labels.map((label, i) => `<option value="${i}">${esc(label)} · ${p.stack[i].mode === "term" ? "Terminal" : "Chat"}</option>`).join("");
+    if (html !== p.stackHTML) { select.innerHTML = html; p.stackHTML = html; }
+    if (select.selectedIndex !== 0) select.selectedIndex = 0;
+  }
   const name = p.s.name, past = p.s.past, s = sessionInfo(name), agent = past ? past.agent : agentOf(s);
   $(".pane-name", p.root).textContent = name || (past && (past.title || "Past conversation")) || `Pane ${p.i + 1}`;
   $(".pane-name", p.root).title = past ? (past.sub ? `${past.title} · subagent, read-only` : `${past.title} · ${past.cwd}`) : name || "";
@@ -2619,6 +2737,7 @@ async function renameSession(old, name) {
   const draft = localStorage.getItem(`draft:${old}`);
   if (draft !== null) { localStorage.setItem(`draft:${name}`, draft); localStorage.removeItem(`draft:${old}`); }
   if (desk.alerts.delete(old)) desk.alerts.add(name);
+  for (const p of desk.panes) for (const x of p.stack) if (x.name === old) x.name = name;
   for (const p of desk.panes) if (p.s.name === old) { p.s.name = name; if (p.s.ws) { p.s.retry = 0; p.s.connect(); } }
   saveLayout();
   await loadSessions();
@@ -2626,7 +2745,7 @@ async function renameSession(old, name) {
 
 async function renamePast(past, title) {
   const r = await api(`/api/history/${past.agent}/${encodeURIComponent(past.id)}/title?${conversationScope(past)}`, { method: "POST", body: JSON.stringify({ title }) });
-  for (const x of [...desk.history.flatMap((f) => f.items), ...desk.panes.map((p) => p.s.past), SUBV.past]) {
+  for (const x of [...desk.history.flatMap((f) => f.items), ...desk.panes.flatMap((p) => [p.s.past, ...p.stack.map((x) => x.past)]), SUBV.past]) {
     if (x && conversationKey(x) === conversationKey(past)) x.title = r.title;
   }
   saveLayout();
@@ -2952,6 +3071,7 @@ window.addEventListener("keydown", (e) => {
   if (!desk.on || $("dialog[open]") || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   const n = /^Digit([1-4])$/.exec(e.code);
   if (n) focusPane(+n[1] - 1, true);
+  else if (e.code === "Backquote") recallPane(desk.panes[desk.focused], 0);
   else if (e.code === "KeyL" && !WIN) setPreset(PRESETS[(PRESETS.indexOf(desk.preset) + 1) % PRESETS.length]);
   else if (e.code === "KeyT") {
     const p = desk.panes[desk.focused];

@@ -12,8 +12,8 @@ from another device. Local sessions use ConPTY on Windows and tmux on Linux and 
 
 ## Windows desktop preview (x64)
 
-[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.1/Domus-Setup.exe)
-or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.1).
+[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.2/Domus-Setup.exe)
+or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.2).
 The preview is unsigned. Windows may show a publisher warning.
 
 1. Run the installer for your Windows account, or extract the entire portable ZIP and open `Domus.exe`.
@@ -166,7 +166,17 @@ the tmux sessions themselves are untouched.
 
 In a window at least 640px wide with a mouse, the same page becomes a desktop layout: sessions on the left, 1 / 2 / 2×2 panes on the right.
 Click a live session or past conversation to focus the pane already showing it. Opening a different conversation uses the
-focused pane if it is empty, then the first visible empty pane. If all visible panes are occupied, it replaces the focused pane.
+focused pane if it is empty, then the first visible empty pane. If all visible panes are occupied, it opens on top of the focused pane.
+Creating a new session also uses an empty pane first, then the least recently active pane.
+
+Each pane keeps the current session and five previous entries. Use the back arrow or **Alt + backquote**
+to switch to the previous entry, or open the count menu to choose one. Closing or popping out the current
+entry reveals the one below it. Removing an entry from the stack leaves its live session running.
+The browser remembers the stacks, drafts and Chat or Terminal view across reloads.
+
+Reducing the pane count combines stacks and keeps the focused session visible. Expanding restores the
+original groups where possible and splits the largest stack to fill any remaining empty panes.
+
 You can drag a live session onto a specific pane. Each pane has Chat and Terminal views and its own composer: Enter sends, Shift+Enter adds a line, pasted or dropped images upload and show as chips.
 Alt+1–4 focuses a pane, Alt+L cycles the layout, Alt+T switches Chat/Terminal, Esc in an empty composer sends Esc.
 "Done" and "needs approval" events show as in-app toasts; Windows notifications are off until you turn them on in the sidebar.

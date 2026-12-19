@@ -759,6 +759,19 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
   flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;
   min-height: 44px; padding: 6px 6px 6px 14px; background: var(--term-chrome);
 }
+.pane-stack { display: flex; align-items: stretch; height: 28px; border-radius: 8px; background: var(--surface-secondary); }
+.pane-stack[hidden] { display: none; }
+.pane-stack button, .pane-stack label {
+  position: relative; display: flex; align-items: center; justify-content: center; border-radius: 7px;
+  min-width: 27px; color: var(--fg-secondary); cursor: pointer;
+}
+.pane-stack button { padding: 0; border: 0; background: transparent; }
+.pane-stack button:hover, .pane-stack label:hover { color: var(--fg-brand); background: var(--segment-active); }
+.pane-stack button svg { width: 17px; height: 17px; }
+.pane-stack label { gap: 5px; padding: 0 9px 0 5px; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pane-stack label::after { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); }
+.pane-stack label:focus-within { outline: 2px solid var(--fg-brand); }
+.pane-stack select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .pane-title { flex: 1 1 160px; min-width: 0; display: flex; align-items: center; gap: 6px; }
 .pane-name { flex: none; max-width: calc(100% - 56px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .pane-tags { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; color: var(--fg-secondary); }
