@@ -32,7 +32,7 @@ def command(argv, agent, home):
             argv.insert(1, "--no-server")
     if argv[0].lower().endswith((".cmd", ".bat")):
         # npm shims require cmd. The caller only supplies validated model flags and UUIDs.
-        argv = [str(Path(env["SystemRoot"]) / "System32/cmd.exe"), "/d", "/v:off", "/c",
+        argv = [str(Path(os.environ["SystemRoot"]) / "System32/cmd.exe"), "/d", "/v:off", "/c",
                 *argv]
     return argv, env
 

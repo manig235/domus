@@ -1,0 +1,89 @@
+// Run with Node and Playwright Chromium. No running server or real agents needed.
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const paste = text => "\x1b[200~" + text + "\x1b[201~";
+
+async function check(browser, mobile) {
+  const page = await browser.newPage({ viewport: mobile ? {width:390,height:844} : {width:1440,height:900},
+    hasTouch: mobile, isMobile: mobile });
+  page.setDefaultTimeout(4500);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.hostname !== "domus.test") return route.abort();
+    if (url.pathname.startsWith("/api/")) return route.fulfill({json:{
+      sessions: ["first", "other"].map(name => ({ name, agent:"codex", path:"~/project", activity:1 })),
+      folders:[], accounts:[], profiles:[], items:[], same:true,
+    }});
+    return route.fulfill({path:path.join(__dirname, "../static", url.pathname === "/" ? "index.html" : url.pathname)});
+  });
+  await page.addInitScript(() => {
+    localStorage.setupDismissed = "1";
+    window.EventSource = class { addEventListener() {} close() {} };
+    window.inputs = [];
+    window.WebSocket = class {
+      static OPEN = 1;
+      readyState = 0;
+      constructor(url) { window.socket = this; this.path = new URL(url).pathname; }
+      open() { this.readyState = 1; this.onopen(); }
+      send(data) {
+        if (this.readyState !== 1) throw Error("closed socket");
+        const msg = JSON.parse(data);
+        if (msg.t === "i") inputs.push([this.path,msg.d]);
+      }
+      screen(text) { this.onmessage({data:new TextEncoder().encode("\x1b[2J\x1b[H"+text).buffer}); }
+      close() { this.readyState = 3; this.onclose({code:1006}); }
+    };
+  });
+  await page.goto("http://domus.test/");
+  await page.waitForFunction(() => state.sessions.length);
+  await page.evaluate(() => openSession("first","chat"));
+  await page.waitForFunction(() => window.socket);
+  const compose = page.locator(mobile ? "#compose" : ".pane:visible .composer textarea:enabled").first();
+  const send = async text => {
+    await compose.fill(text);
+    if (mobile) await page.tap("#btn-send");
+    else await compose.press("Enter");
+  };
+  await send("edit before sending");
+  await page.locator(".term-status:visible").first().click();
+  assert.equal(await compose.inputValue(), "edit before sending");
+  await send("hello\n안녕");
+  await page.evaluate(() => { socket.open(); socket.screen("Starting…"); });
+  if (!mobile) await page.evaluate(() => desk.panes[0].s.addUpload("/tmp/notes.txt", {type:"text/plain"}));
+  await send("second");
+  for (const fixture of ["claude-trust","codex-approval"]) {
+    await page.evaluate(text => socket.screen(text), fs.readFileSync(path.join(__dirname,"screens",fixture+".txt"),"utf8"));
+    await page.waitForTimeout(250);
+    assert.deepEqual(await page.evaluate(() => inputs), []);
+  }
+  await page.evaluate(() => socket.close());
+  await page.waitForFunction(() => socket.readyState === 0);
+  await page.evaluate(() => { socket.open(); socket.screen("› Ask Codex to do anything"); });
+  await page.waitForFunction(() => inputs.length >= 4);
+  await page.evaluate(() => socket.screen("› "));
+  await page.waitForTimeout(300);
+  const expected = [paste("hello\n안녕"),"\r",paste(mobile ? "second" : "second /tmp/notes.txt "),"\r"].map(d => ["/ws/first",d]);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
+  assert.equal(await page.evaluate(() => localStorage.getItem("draft:first")),null);
+  await page.evaluate(() => socket.close());
+  await send("keep this draft");
+  await page.evaluate(() => desk.on ? assignPane(desk.panes[0],"other","chat") : openSession("other","chat"));
+  await page.waitForFunction(() => socket.path === "/ws/other");
+  await page.evaluate(() => { socket.open(); socket.screen("❯ "); });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
+  assert.equal(await page.evaluate(() => localStorage.getItem("draft:first")),"keep this draft");
+  assert.deepEqual(errors,[]);
+  console.log(mobile ? "mobile passed" : "desktop passed");
+  await page.close();
+}
+
+(async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROME});
+  try { for (const mobile of [false,true]) await check(browser,mobile); }
+  finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode=1; });

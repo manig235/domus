@@ -222,6 +222,19 @@ function menu({ title, desc = "", items = [], actions = [], bodyHTML = "" }) {
 /* ------------------------------------------------------------ first-run setup */
 const SETUP_KEY = "setupDismissed";
 const SETUP_SETTINGS = ["desk", "deskFolders", "deskOrder", "sideW", "fontSize", "view", "theme", "winNotify", "englishFb"];
+let windowsLocal = false;
+function showWindowsTools() {
+  if (windowsLocal) return;
+  windowsLocal = true;
+  $("#pick-folder").hidden = false;
+  for (const item of [$("#desk-fb"), $(".setup-coach"), $("#setup-ssh-title").parentElement]) {
+    item.style.display = "none";
+  }
+  $("#setup-intro").textContent = "Choose a folder on this PC and start PowerShell or an installed agent. Keep the Domus window open while you work.";
+  $("#setup-agents-title").nextElementSibling.textContent = "Install and sign in to Claude Code, Codex or Antigravity (agy) on this PC. Restart Domus after installing a CLI.";
+  setupStart.textContent = "New PowerShell session";
+}
+
 const SETUP_TOOLS = ["tmux", "claude", "codex", "agy", "cswap", "ssh"];
 const setupDialog = $("#setup-dialog");
 const setupStatus = $("#setup-status");
@@ -241,18 +254,20 @@ async function openSetup() {
   setupTools.replaceChildren();
   setupStart.disabled = true;
   try {
-    const { tools } = await api("/api/setup", { signal });
+    const { tools, windowsLocal: local } = await api("/api/setup", { signal });
+    if (local) showWindowsTools();
     if (!SETUP_TOOLS.every((name) => typeof tools?.[name] === "boolean")) throw new Error("Tool status unavailable");
     if (signal.aborted) return;
-    setupTools.innerHTML = SETUP_TOOLS.map((name) => {
-      const found = tools[name];
+    const names = windowsLocal ? ["PowerShell", "claude", "codex", "agy"] : SETUP_TOOLS;
+    setupTools.innerHTML = names.map((name) => {
+      const found = name === "PowerShell" || tools[name];
       const required = name === "tmux";
       const status = found ? "Detected" : required ? "Required" : "Not detected";
       const style = found ? "positive" : required ? "cautionary" : "neutral";
       return `<li><code>${name}</code><span class="badge ${style}">${status}</span></li>`;
     }).join("");
-    setupStatus.textContent = tools.tmux ? "tmux is available for shell sessions." : "Install tmux on the session host, then reopen Setup to check again.";
-    setupStart.disabled = !tools.tmux;
+    setupStatus.textContent = windowsLocal ? "Local Windows sessions use ConPTY." : tools.tmux ? "tmux is available for shell sessions." : "Install tmux on the session host, then reopen Setup to check again.";
+    setupStart.disabled = !windowsLocal && !tools.tmux;
   } catch {
     if (signal.aborted) return;
     setupStatus.textContent = "Tool status is unavailable. Reopen Setup to check again.";
@@ -274,7 +289,8 @@ setupStart.addEventListener("click", () => {
 /* ------------------------------------------------------------ home */
 async function loadSessions() {
   try {
-    const { sessions } = await api("/api/sessions");
+    const { sessions, windowsLocal: local } = await api("/api/sessions");
+    if (local) showWindowsTools();
     state.sessions = sessions;
     renderDesk();
     updateTermSubtitle();
@@ -305,7 +321,7 @@ function sessionMenu(name) {
     desc: s ? `${s.path} · ${s.command}` : "",
     items: [
       { icon: I.open, label: "Open", onClick: () => openSession(name) },
-      coachMenuItem(),
+      ...(windowsLocal ? [] : [coachMenuItem()]),
       { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
     ],
@@ -316,7 +332,7 @@ function confirmKill(name) {
   menu({
     title: `End “${name}”?`,
     desc: sessionInfo(name)?.host ? "This ends the CLI on the Windows PC (its wm window closes). It can't be undone."
-      : "This kills the tmux session and everything running in it, including Claude. It can't be undone.",
+      : "This ends the session and everything running in it. It can't be undone.",
     actions: [
       { label: "Cancel" },
       {
@@ -511,7 +527,7 @@ $("#btn-refresh").addEventListener("click", () => { buzz(); loadSessions(); load
 const form = { dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "" };
 const accAgent = (acc) => (["codex", "gemini", "shell"].includes(acc) ? acc : "claude");
 
-const baseName = (p) => p.replace(/\/+$/, "").split("/").pop().replace(/^~$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+const baseName = (p) => p.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop().replace(/^~$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
 function uniqueName(n) {
   if (!n) return "";
@@ -607,7 +623,7 @@ $("#account-chips").addEventListener("click", (e) => {
 
 function setDir(dir) {
   form.dir.value = dir;
-  if (!form.nameTouched) form.name.value = uniqueName(baseName(dir));
+  if (!form.nameTouched) form.name.value = uniqueName(baseName(dir) || (windowsLocal ? "project" : ""));
   validateNew();
 }
 
@@ -627,7 +643,16 @@ async function openNewSession(dir, account = "auto") {
   openSheet($("#sheet-new"));
 }
 
-/* folder browser under the folder field: home only (the server refuses the rest) */
+$("#pick-folder").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  clearTimeout(browse.typing);
+  try {
+    const { path } = await api("/api/pick-folder", { method: "POST" });
+    if (path && openSheetEl === $("#sheet-new")) await loadBrowse(path);
+  } catch (err) { toast(err.message, "negative"); }
+  finally { button.disabled = false; }
+});
 const browse = { path: "~", hidden: false, seq: 0, typing: 0 };
 
 // quiet: keep the current listing when the path can't be opened (typing, chips outside home)
@@ -638,9 +663,9 @@ async function loadBrowse(path, quiet) {
     if (seq !== browse.seq) return;
     browse.path = d.path;
     if (!quiet) setDir(d.path); // the folder you browse to is the one the session starts in
-    const parts = d.path.split("/");
+    const parts = d.path.split("/").filter(Boolean);
     $("#browse-crumbs").innerHTML = parts.map((p, i) =>
-      `<button type="button" data-path="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`).join("<span>/</span>");
+      `<button type="button" data-path="${esc(parts.slice(0, i + 1).join("/") + (!i && p.endsWith(":") ? "/" : ""))}">${esc(p)}</button>`).join("<span>/</span>");
     $("#browse-list").innerHTML = (d.dirs.map((n) =>
       `<button type="button" class="browse-row" data-name="${esc(n)}">${I.folder}<span>${esc(n)}</span>${I.chevronR}</button>`).join("") ||
       `<div class="browse-note">No subfolders</div>`) +
@@ -745,12 +770,18 @@ class Sess {
       // past: {agent,id,title,cwd} read-only; {agent,id,title,sub:true} = a subagent (live-refreshed, info in subInfo)
       el, hooks, desktop: !!el.chips, name: null, mode: "term", past: null, subs: [], subInfo: null, subsHTML: "",
       term: null, fit: null, ws: null, retry: 0, retryTimer: null, want: false, scrolled: false, fitRaf: 0,
+      prompts: [], promptTimer: null, parsed: false,
       size: { cols: 120, rows: 40 }, // used until a visible terminal has been fitted
       chatVersion: "", chatBusy: false, chatTick: 0, openGroups: new Set(), uploads: [],
     });
     this.bindCompose();
     this.bindChat();
     el.status.addEventListener("click", () => {
+      if (this.prompts.length && !this.promptTimer) {
+        this.restorePrompts();
+        this.setStatus(null);
+        return;
+      }
       if (this.scrolled) { this.exitScroll(); return; }
       if (this.name && !this.ws) { this.retry = 0; this.connect(); }
     });
@@ -760,7 +791,7 @@ class Sess {
   initTerm() {
     if (this.term) return;
     const term = this.term = new Terminal({
-      fontFamily: '"D2Coding", ui-monospace, "SF Mono", Menlo, monospace',
+      ...this.size, fontFamily: '"D2Coding", ui-monospace, "SF Mono", Menlo, monospace',
       fontSize: state.fontSize, lineHeight: 1.05, cursorBlink: false, scrollback: 0,
       allowProposedApi: true, macOptionIsMeta: true, ...terminalAppearance(),
     });
@@ -815,6 +846,9 @@ class Sess {
     clearTimeout(this.retryTimer);
     if (this.ws) { const old = this.ws; this.ws = null; old.close(); }
     this.want = true;
+    this.parsed = false;
+    // Chat also needs a parsed screen: the socket opens before the CLI accepts input.
+    this.initTerm();
     this.fitNow();
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const sock = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(name)}?cols=${this.size.cols}&rows=${this.size.rows}`);
@@ -827,14 +861,22 @@ class Sess {
       this.retry = 0;
       this.scrolled = false;
       this.setStatus(null);
-      if (this.term) this.term.reset();
+      this.term.reset();
+      this.flushPrompts();
       if (this.visible()) this.send({ t: "r", cols: this.term.cols, rows: this.term.rows });
     };
     sock.onmessage = (e) => {
       if (this.ws !== sock || !this.term) return;
-      if (typeof e.data !== "string") { this.term.write(new Uint8Array(e.data)); return; }
+      if (typeof e.data !== "string") {
+        this.term.write(new Uint8Array(e.data), () => {
+          if (this.ws !== sock) return;
+          this.parsed = true;
+          if (this.prompts.length && !this.promptTimer) this.flushPrompts();
+        });
+        return;
+      }
       const m = JSON.parse(e.data); // {"t":"size"}: a Windows session, sized by the console it runs in there
-      if (m.t === "size") { this.fixed = { cols: m.cols, rows: m.rows }; this.fitNow(); }
+      if (m.t === "size") { this.fixed = { cols: m.cols, rows: m.rows }; this.term.resize(m.cols, m.rows); }
     };
     sock.onclose = async (e) => {
       if (this.ws !== sock) return;
@@ -842,7 +884,7 @@ class Sess {
       if (!this.want || this.name !== name) return;
       if (e.code === 4404 || e.code === 4000) {
         await loadSessions();
-        if (this.name !== name) return;
+        if (!this.want || this.name !== name || this.ws) return;
         if (!state.sessions.some((s) => s.name === name)) { this.want = false; this.hooks.ended?.(name); return; }
       }
       const delay = Math.min(1000 * 2 ** this.retry, 10000);
@@ -853,6 +895,7 @@ class Sess {
   }
 
   disconnect() {
+    this.restorePrompts();
     this.want = false;
     clearTimeout(this.retryTimer);
     if (this.ws) { const old = this.ws; this.ws = null; old.close(); }
@@ -898,14 +941,86 @@ class Sess {
     c.style.height = `${Math.min(c.scrollHeight, 132)}px`;
   }
 
-  saveDraft() { if (this.name) localStorage.setItem(`draft:${this.name}`, this.el.compose.value); }
+  draftText() {
+    return [...this.prompts.map((p) => p.text), this.el.compose.value].filter(Boolean).join("\n");
+  }
+
+  saveDraft() {
+    if (!this.name) return;
+    const text = this.draftText();
+    if (text) localStorage.setItem(`draft:${this.name}`, text);
+    else localStorage.removeItem(`draft:${this.name}`);
+  }
+
+  restorePrompts() {
+    clearTimeout(this.promptTimer);
+    this.promptTimer = null;
+    if (!this.prompts.length) return;
+    this.el.compose.value = this.draftText();
+    this.prompts = [];
+    this.grow();
+    this.saveDraft();
+  }
+
+  promptReady() {
+    if (!this.parsed) return false;
+    const term = this.term, buf = term.buffer.active;
+    const lines = [];
+    for (let i = term.rows - 1; i >= 0 && lines.length < 8; i--) {
+      const line = buf.getLine(buf.baseY + i)?.translateToString(true).trim();
+      if (line) lines.push(line);
+    }
+    // Menu cursors share the prompt glyph. Never submit a queued message as a menu choice.
+    const menu = /esc (?:to )?cancel|enter (?:to )?(confirm|select)|trust this folder|^[❯›>]\s*\d+\./i;
+    if (!lines.length || lines.slice(0, 4).some((l) => menu.test(l))) return false;
+    if (lines.some((l) => /^[❯›](?:\s|$)/.test(l))) return true;
+    const agent = agentOf(sessionInfo(this.name));
+    if (agent === "claude" || agent === "codex") return false;
+    return lines.some((l) => /^[>»$#](?:\s|$)/.test(l)) || (agent === "shell" && term.modes.bracketedPasteMode);
+  }
+
+  flushPrompts(settled = false) {
+    const sock = this.ws;
+    if (!this.prompts.length || this.promptTimer) return;
+    if (sock?.readyState !== WebSocket.OPEN || !this.promptReady()) {
+      this.setStatus(`${this.prompts.length} queued · ${coarse ? "tap" : "click"} to edit`);
+      return;
+    }
+    // A redraw may split the selected row and its confirmation footer across frames.
+    if (!settled) {
+      this.promptTimer = setTimeout(() => {
+        this.promptTimer = null;
+        this.flushPrompts(this.ws === sock);
+      }, 100);
+      return;
+    }
+    this.setStatus(null);
+    const { text, steer } = this.prompts[0];
+    this.sendInput(`\x1b[200~${text}\x1b[201~`);
+    // Keep the paste, Enter and optional steer together even with rapid submissions.
+    this.promptTimer = setTimeout(() => {
+      if (this.ws !== sock || sock.readyState !== WebSocket.OPEN) {
+        this.restorePrompts();
+        toast("Connection changed after paste. Check Terminal before resending.", "cautionary");
+        return;
+      }
+      this.sendInput("\r");
+      this.prompts.shift();
+      this.saveDraft();
+      this.promptTimer = setTimeout(() => {
+        if (steer && this.ws === sock && sock.readyState === WebSocket.OPEN) this.sendInput("\x18\x13");
+        this.promptTimer = null;
+        this.flushPrompts();
+      }, steer ? 320 : 100);
+    }, 80);
+  }
 
   loadDraft() {
     this.el.compose.value = (this.name && localStorage.getItem(`draft:${this.name}`)) || "";
     this.grow();
   }
 
-  sendCompose(withEnter) {
+  sendCompose(withEnter, steer = false) {
     const c = this.el.compose;
     let text = c.value;
     if (this.uploads.length) {
@@ -913,14 +1028,20 @@ class Sess {
       text += (text && !/\s$/.test(text) ? " " : "") + this.uploads.map((u) => u.path + " ").join("");
       this.clearUploads();
     }
+    const queued = this.mode === "chat" && withEnter && text;
     if (text) {
-      // bracketed paste: newlines stay in the prompt, image paths become attachments
-      this.sendInput(`\x1b[200~${text}\x1b[201~`);
+      if (queued) this.prompts.push({ text, steer });
+      else this.sendInput(`\x1b[200~${text}\x1b[201~`);
       c.value = "";
       this.grow();
-      if (this.name) localStorage.removeItem(`draft:${this.name}`);
+      this.saveDraft();
     }
-    if (withEnter) setTimeout(() => this.sendInput("\r"), text ? 80 : 0);
+    if (queued) this.flushPrompts();
+    else if (withEnter && !(this.mode === "chat" && this.prompts.length)) {
+      const sock = this.ws;
+      setTimeout(() => { if (sock && this.ws === sock) this.sendInput("\r"); }, text ? 80 : 0);
+      if (steer) setTimeout(() => { if (sock && this.ws === sock) this.sendInput("\x18\x13"); }, 400);
+    }
     buzz();
   }
 
@@ -1149,7 +1270,7 @@ const COACH_KEY = "languageCoachId";
 const coachId = () => localStorage.getItem(COACH_KEY) || "";
 const fbOn = () => localStorage.getItem("englishFb") === "1";
 const coachState = () => fbOn() ? "On" : "Off";
-const chatCoach = (past) => fbOn() && !past?.sub ? coachId() : null;
+const chatCoach = (past) => !windowsLocal && fbOn() && !past?.sub ? coachId() : null;
 const coachDialog = $("#coach-dialog");
 const coachForm = $("#coach-form");
 const coachFields = $("#coach-fields");
@@ -1513,7 +1634,7 @@ $("#btn-term-more").addEventListener("click", () => {
           });
         },
       },
-      coachMenuItem(),
+      ...(windowsLocal ? [] : [coachMenuItem()]),
       { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
     ],
@@ -1855,9 +1976,7 @@ function updateSteer() {
 compose.addEventListener("input", updateSteer);
 $("#btn-steer").addEventListener("pointerdown", (e) => e.preventDefault());
 $("#btn-steer").addEventListener("click", () => {
-  M.sendCompose(true);
-  setTimeout(() => sendInput("\x18\x13"), 400);
-  toast("Sent now", "positive");
+  M.sendCompose(true, true);
   updateSteer();
 });
 
@@ -2009,6 +2128,7 @@ $("#btn-back").addEventListener("click", goHome);
 
 async function showTerm(name) {
   closeSheet(true);
+  M.disconnect();
   state.current = name;
   M.name = name;
   activate("view-term");
@@ -2029,10 +2149,11 @@ async function showTerm(name) {
   setView(state.view);
   updateSteer();
   await fontsReady;
+  if (state.current !== name) return;
   if (!M.term) { M.initTerm(); initScrollGesture(); }
   M.term.reset();
   activate("view-term"); // recompute toast offset now that the composer is laid out
-  requestAnimationFrame(() => { M.retry = 0; M.connect(); });
+  requestAnimationFrame(() => { if (state.current === name) { M.retry = 0; M.connect(); } });
 }
 
 function showHome() {
@@ -2412,11 +2533,11 @@ function renderPaneHead(p) {
   $("[data-rename]", p.root).setAttribute("aria-label", name ? `Rename session ${name}` : "Rename this conversation");
   const cont = $("[data-continue]", p.root);
   cont.hidden = !past || !!past.sub || !!past.host; // Windows: resume there with `wm claude --resume <id>`
-  if (past) cont.title = `Resume this conversation in a new tmux session in ${past.cwd}${{ claude: " (default Claude account)", codex: " (codex resume)", gemini: " (agy --conversation)" }[past.agent] || ""}`;
+  if (past) cont.title = `Resume this conversation in a new session in ${past.cwd}${{ claude: " (default Claude account)", codex: " (codex resume)", gemini: " (agy --conversation)" }[past.agent] || ""}`;
   const live = name && !past && s;
   for (const kind of ["model", "effort"]) { // Claude and Codex: switch for this session only (server drives the CLI's picker)
     const sel = $(`.pane-${kind}`, p.root);
-    sel.hidden = !(live && !s.host && (agent === "claude" || agent === "codex"));
+    sel.hidden = windowsLocal || !(live && !s.host && (agent === "claude" || agent === "codex"));
     if (sel.hidden) continue;
     if (sel.dataset.agent !== agent) { sel.innerHTML = paneOptions(agent, kind); sel.dataset.agent = agent; }
     if (document.activeElement !== sel && !sel.disabled) sel.value = s[kind] || "";

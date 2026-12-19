@@ -3,6 +3,7 @@ import asyncio
 import ctypes
 import http.client
 import json
+import logging
 import os
 import socket
 import sys
@@ -121,11 +122,28 @@ async def check(access, port):
         request("POST", "/api/sessions/demo/rename", {"name": "renamed"})
         request("DELETE", "/api/sessions/renamed")
         assert not json.loads(request("GET", "/api/sessions"))["sessions"]
+        # Exercise npm-style shims with a space in the executable path, offline.
+        shim = Path(folder) / "codex.cmd"
+        shim.write_text("@echo off\necho DOMUS_READY %*\nset /p result=\n")
+        os.environ["PATH"] = folder + os.pathsep + os.environ["PATH"]
+        request("POST", "/api/sessions", {"name": "agent", "account": "codex", "dir": folder, "effort": "high"})
+        async with connect(f"ws://{access.host}/ws/agent", host="127.0.0.1", port=port, proxy=None,
+                           origin=access.origin, additional_headers={"Cookie": headers["Cookie"]}) as ws:
+            data = b""
+            while b"model_reasoning_effort=high" not in data:
+                data += await asyncio.wait_for(ws.recv(), 10)
+            assert b"DOMUS_READY" in data
+        request("DELETE", "/api/sessions/agent")
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         try:
+            logging.basicConfig(filename="domus-test-error.txt", level=logging.ERROR)
+            root = tk.Tk()
+            root.withdraw()
+            root.update()
+            root.destroy()
             access, port, app, thread = serve()
             try:
                 asyncio.run(check(access, port))
@@ -133,7 +151,7 @@ if __name__ == "__main__":
                 app.should_exit = True
                 thread.join(8)
         except Exception:
-            Path("domus-test-error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+            logging.exception("Installed app self-test failed")
             raise SystemExit(1)
     else:
         try:

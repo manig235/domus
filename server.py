@@ -343,7 +343,10 @@ def api_sessions():
     live = {s["name"] for s in every}
     for gone in [k for k in _status if k not in live]:
         del _status[gone]
-    return {"sessions": sessions + [r.pane() for r in list(_remote.values())]}
+    result = {"sessions": sessions + [r.pane() for r in list(_remote.values())]}
+    if WINDOWS:
+        result["windowsLocal"] = True
+    return result
 
 
 @app.get("/api/accounts")
@@ -734,8 +737,8 @@ def api_create(body: NewSession):
     if body.account == "shell":
         command = login_shell()
     else:
-        native = agent == "claude" and body.account == "auto" and not cswap_accounts()
-        if agent == "claude" and not native:
+        direct = agent == "claude" and body.account == "auto" and not cswap_accounts()
+        if agent == "claude" and not direct:
             exe = CSWAP
             if body.account != "auto" and body.account not in {str(a["number"]) for a in cswap_accounts()}:
                 raise HTTPException(400, f"Unknown cswap account: {body.account}")
@@ -743,7 +746,7 @@ def api_create(body: NewSession):
             exe = agent_executable(agent)
         # When the agent exits, drop to a login shell instead of closing the session.
         launch = agent_command(body.account, exe, model, past["id"] if past else "", effort,
-                               native=native, profile=profile_id)
+                               native=direct, profile=profile_id)
         command = f"{launch}; {login_shell()}"
     target = f"={body.name}:"
     options = [";", "set-option", "-t", target, "@agent", agent]

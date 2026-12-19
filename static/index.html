@@ -52,7 +52,7 @@
     <div class="desk-usage" id="home-usage" hidden></div>
     <div class="section-label t-label2" id="accounts-label" hidden>Claude accounts · cswap</div>
     <div class="list" id="accounts" hidden></div>
-    <div class="section-label t-label2">tmux sessions</div>
+    <div class="section-label t-label2">Live sessions</div>
     <div class="desk-list" id="sessions"></div>
   </main>
   <footer class="action-area">
@@ -149,7 +149,7 @@
       <div class="session-heading"><span class="main t-headline2" id="sub-title"></span><span id="sub-profile"></span></div>
       <span class="sub t-caption1" id="sub-meta"></span>
     </div>
-    <button type="button" class="btn sm solid primary" id="btn-sub-continue" hidden title="Resume this conversation in a new tmux session">Continue</button>
+    <button type="button" class="btn sm solid primary" id="btn-sub-continue" hidden title="Resume this conversation in a new session">Continue</button>
   </header>
   <div class="sub-wrap"><div class="chat" id="sub-chat"><div class="chat-list"></div><div class="chat-foot"></div></div></div>
 </section>
@@ -167,6 +167,7 @@
       <div class="browse">
         <div class="browse-bar">
           <nav class="crumbs" id="browse-crumbs" aria-label="Current folder"></nav>
+          <button type="button" class="chip" id="pick-folder" hidden>Choose folder…</button>
           <button type="button" class="chip" id="browse-hidden" aria-pressed="false" title="Show hidden folders">.hidden</button>
         </div>
         <div class="browse-list" id="browse-list"></div>
