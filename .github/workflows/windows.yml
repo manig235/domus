@@ -19,7 +19,7 @@ jobs:
           no-project: true
       - name: Build desktop and per-user installer
         run: |
-          uv pip install fastapi pydantic uvicorn python-multipart 'websockets>=15' pywinpty pyinstaller pillow
+          uv pip install -r windows/requirements-build.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./windows/build.ps1
       - name: Install and test the frozen application
@@ -35,6 +35,12 @@ jobs:
           $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
           if ($remove.ExitCode -or (Test-Path "$dir\Domus.exe")) { throw "Uninstall failed" }
           Compress-Archive -Path dist/Domus -DestinationPath dist/Domus-Windows-x64.zip
+          Expand-Archive dist/Domus-Windows-x64.zip -DestinationPath "$env:RUNNER_TEMP/Portable"
+          $test = Start-Process "$env:RUNNER_TEMP/Portable/Domus/Domus.exe" -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode) {
+            Get-Content domus-test-error.txt -ErrorAction Continue
+            throw "Portable app failed"
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Domus-Windows

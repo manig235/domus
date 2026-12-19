@@ -5,13 +5,13 @@ import http.client
 import json
 import logging
 import os
+import concurrent.futures
 import socket
 import sys
 import tempfile
 import threading
 import time
 import tkinter as tk
-import traceback
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -48,19 +48,17 @@ def serve():
     raise RuntimeError("Domus could not start its local server.")
 
 
-def desktop():
+def desktop(test=False):
     root = tk.Tk()
     root.withdraw()
     root.title("Domus")
     root.resizable(False, False)
 
-    # Register before the catch-all static route.
     def pick():
-        return {"path": filedialog.askdirectory(parent=root, title="Open a project in Domus", mustexist=True) or ""}
+        return filedialog.askdirectory(parent=root, title="Open a project in Domus", mustexist=True) or ""
 
-    server.app.add_api_route("/api/pick-folder", pick, methods=["POST"])
-    server.app.router.routes.insert(0, server.app.router.routes.pop())
-    access, _, app, thread = serve()
+    server.app.state.pick_folder = pick
+    access, port, app, thread = serve()
     panel = ttk.Frame(root, padding=24)
     panel.pack()
     ttk.Label(panel, text="Domus", font=("Segoe UI", 20, "bold")).pack(anchor="w")
@@ -77,8 +75,27 @@ def desktop():
 
     root.protocol("WM_DELETE_WINDOW", quit_app)
     root.deiconify()
-    root.after(150, lambda: webbrowser.open(access.url))
-    root.mainloop()
+    if test:
+        # Drive the same GUI and server, substituting only the interactive dialogs.
+        server.app.state.pick_folder = lambda: str(root.tk.call("pwd"))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(asyncio.run, check(access, port))
+
+            def poll():
+                if result.done():
+                    root.quit()
+                else:
+                    root.after(100, poll)
+
+            root.after(100, poll)
+            root.mainloop()
+            app.should_exit = True
+            thread.join(8)
+            root.destroy()
+            result.result()
+    else:
+        root.after(150, lambda: webbrowser.open(access.url))
+        root.mainloop()
 
 
 async def check(access, port):
@@ -103,6 +120,7 @@ async def check(access, port):
     assert b"sendCompose" in request("GET", "/app.js")
     assert json.loads(request("GET", "/api/setup"))["windowsLocal"]
     headers["Content-Type"] = "application/json"
+    assert json.loads(request("POST", "/api/pick-folder"))["path"]
     with tempfile.TemporaryDirectory(prefix="Domus project ") as folder:
         request("POST", "/api/sessions", {"name": "demo", "account": "shell", "dir": folder})
         assert json.loads(request("GET", "/api/sessions"))["sessions"][0]["name"] == "demo"
@@ -140,16 +158,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         try:
             logging.basicConfig(filename="domus-test-error.txt", level=logging.ERROR)
-            root = tk.Tk()
-            root.withdraw()
-            root.update()
-            root.destroy()
-            access, port, app, thread = serve()
-            try:
-                asyncio.run(check(access, port))
-            finally:
-                app.should_exit = True
-                thread.join(8)
+            desktop(test=True)
         except Exception:
             logging.exception("Installed app self-test failed")
             raise SystemExit(1)

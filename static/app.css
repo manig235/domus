@@ -217,6 +217,7 @@ svg.icon { width: 24px; height: 24px; flex: none; display: block; }
 
 /* chips */
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip[hidden] { display: none; }
 .chip {
   display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 12px;
   border-radius: 8px; border: 0; background: transparent; color: var(--fg-secondary);

@@ -4,11 +4,32 @@
 
 Manage Claude Code, Codex, Gemini (Antigravity CLI) and shell sessions from one workspace.
 Open projects side by side, choose a profile for each session and pick up conversations
-from another device. Your sessions run in tmux on the machine you choose.
+from another device. Local sessions use ConPTY on Windows and tmux on Linux and macOS.
 
 ![Domus showing two example coding sessions](docs/desktop.png)
 
 [See a sample conversation on mobile](docs/phone.png) · [First-run setup](docs/setup.png)
+
+## Windows desktop preview (x64)
+
+[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.1/Domus-Setup.exe)
+or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.1).
+The preview is unsigned. Windows may show a publisher warning.
+
+1. Run the installer for your Windows account, or extract the entire portable ZIP and open `Domus.exe`.
+2. Domus opens a local workspace in your browser. Keep the small Domus launcher window open.
+3. Choose **New PowerShell session** to try a shell, or **New session** to select an agent.
+   Select **Choose folder…**, pick a local project directory, then select **Create**.
+4. For AI sessions, install and sign in to Claude Code, Codex or Antigravity CLI separately.
+   Restart Domus after installing a CLI. Each provider handles its own network requests.
+
+Python and the terminal runtime are bundled. You can use the app without Conda, WSL, SSH, Tailscale
+or another computer. Live sessions survive closing a browser tab and end when you quit the launcher.
+The private browser link grants access to your terminal. Keep it private.
+
+Use Terminal to answer permission questions and switch models in a running session.
+Reader and Language Coach are unavailable in this Windows preview.
+The optional [Windows helper](#windows-helper-setup) below is for a separate Linux host.
 
 ## Try the beta on Linux
 
@@ -174,7 +195,7 @@ name (`POST /api/sessions/{name}/rename`); a past conversation gets a title kept
 (`POST /api/history/{agent}/{id}/title`, stored in `~/.cache/mobile-cc/titles.json`; an empty title brings back the automatic one).
 The layout is saved in the browser.
 
-## Windows PC
+## Optional Windows helper for a Linux host
 
 Claude Code, Codex and agy running on your Windows PC show up in a "Windows PC" group (sidebar and phone home).
 
@@ -188,16 +209,30 @@ Claude Code, Codex and agy running on your Windows PC show up in a "Windows PC" 
   into `~/.cache/mobile-cc/windows/` here. That feeds the Chat view of `wm` sessions and the group's "Past conversations"
   (read-only; to continue one, run e.g. `wm claude --resume <id>` on Windows).
 
-Setup on Windows:
+### Windows helper setup
 
-1. Install Python 3.12+ (python.org, tick "Add to PATH"), then `pip install pywinpty websockets`.
-2. Copy `windows\wm.py` and `windows\wm.cmd` into a folder on your PATH (e.g. `%USERPROFILE%\bin`).
-3. Set `WM_SERVER` to your own Tailscale service before starting the uploader. In PowerShell,
-   run `setx WM_SERVER "https://<machine>.<tailnet>.ts.net"` with your actual hostname
-   and open a new terminal. This destination receives private conversations and live terminal access.
-4. Optionally start the uploader at login (no window):
-   `schtasks /create /tn "wm sync" /sc onlogon /tr "pythonw %USERPROFILE%\bin\wm.py sync"`
-   (or put a shortcut to `pythonw.exe %USERPROFILE%\bin\wm.py sync` in `shell:startup`).
+The helper connects to a running Domus server exposed through Tailscale Serve.
+It runs natively without WSL. Use Terminal for live sessions. Chat requires a separate transcript upload.
+
+1. Open PowerShell with Python 3.12+ available. If using Conda, activate the same environment
+   each time you run the helper.
+2. Copy `windows\wm.py` and `windows\wm.cmd` together into
+   `$HOME\Domus`. Use a project folder you trust as the working directory.
+3. Replace the example URL with your own server. Anyone with access to that Domus instance
+   can see and type into the terminal.
+
+   ```powershell
+   python -m pip install pywinpty "websockets>=13"
+   $env:WM_SERVER = "https://machine.example.ts.net"
+   & "$HOME\Domus\wm.cmd" codex
+   ```
+
+   Substitute `claude` or `agy` for `codex` to launch another installed CLI. The server setting
+   lasts for this PowerShell session. To save it for future terminals, run
+   `setx WM_SERVER "$env:WM_SERVER"`. Add the helper folder to your user PATH for the short `wm` command.
+4. Only if you want to upload **all supported recent transcripts**, open another PowerShell
+   with the same environment and server setting and run `& "$HOME\Domus\wm.cmd" sync`.
+   This includes sessions started outside Domus.
 
 The Windows PC passes the same check as a browser: `tailscale serve` hands over the caller's tailnet address and the
 server asks `tailscale whois` whose device it is, so it must be logged in to Tailscale as you (not a tagged device).

@@ -233,6 +233,7 @@ function showWindowsTools() {
   $("#setup-intro").textContent = "Choose a folder on this PC and start PowerShell or an installed agent. Keep the Domus window open while you work.";
   $("#setup-agents-title").nextElementSibling.textContent = "Install and sign in to Claude Code, Codex or Antigravity (agy) on this PC. Restart Domus after installing a CLI.";
   setupStart.textContent = "New PowerShell session";
+  AGENT_HINT.shell = "Run PowerShell in this folder.";
 }
 
 const SETUP_TOOLS = ["tmux", "claude", "codex", "agy", "cswap", "ssh"];
@@ -1228,7 +1229,8 @@ class Sess {
         if (!data.transcript) {
           const agent = past?.agent || state.sessions.find((s) => s.name === name)?.agent;
           const who = { claude: "Claude", codex: "Codex", gemini: "Gemini" }[agent];
-          const other = `Try the ${this.desktop ? "Terminal" : "Reader"} view.`;
+          const other = windowsLocal ? "Check Terminal for sign-in or approval prompts." :
+            `Try the ${this.desktop ? "Terminal" : "Reader"} view.`;
           const [head, body] = who ? ["No messages yet", `Start chatting with ${who} below; the conversation shows up here once ${who} writes it. ${other}`]
             : agent === "shell" ? ["Shell session", `A plain shell has no chat. ${other}`]
             : ["No conversation here", `This session isn't running Claude, Codex or Gemini, or it hasn't written a transcript yet. ${other}`];

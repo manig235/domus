@@ -208,7 +208,8 @@ async def guard(request: Request, call_next):
 # ---------------------------------------------------------------- tmux helpers
 
 def run(*args: str, timeout: float = 10) -> subprocess.CompletedProcess:
-    return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout,
+                          creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
 
 
 def tmux(*args: str) -> str:
@@ -279,6 +280,8 @@ _accounts: tuple[float, list[dict]] | None = None
 
 def cswap_accounts() -> list[dict]:
     global _accounts
+    if WINDOWS:
+        return []
     if _accounts and time.monotonic() - _accounts[0] < 60:
         return _accounts[1]
     accounts = []
@@ -327,7 +330,10 @@ def tool_paths() -> dict[str, str | None]:
 
 @app.get("/api/setup")
 def api_setup():
-    return {"tools": {name: path is not None for name, path in tool_paths().items()}, **({"windowsLocal": True} if WINDOWS else {})}
+    result = {"tools": {name: path is not None for name, path in tool_paths().items()}}
+    if WINDOWS:
+        result["windowsLocal"] = True
+    return result
 
 
 @app.get("/api/sessions")
@@ -542,7 +548,7 @@ BROWSE_MAX = 500
 
 
 def home_path(path: str) -> Path:
-    """A typed folder (~, ~/x, x relative to home, or absolute), symlinks resolved; anything outside home is refused."""
+    """Browse home on Unix, or a local drive in the Windows desktop app."""
     path = path.strip() or "~"
     p = HOME / path[2:] if path == "~" or path.startswith("~/") else HOME / path  # HOME / "/abs" is "/abs"
     p, home = p.resolve(), HOME.resolve()
@@ -558,6 +564,12 @@ def home_tilde(p: Path) -> str:
         return p.as_posix()
     rel = p.relative_to(HOME.resolve())
     return "~" if rel == Path(".") else f"~/{rel.as_posix()}"
+
+
+if WINDOWS:
+    @app.post("/api/pick-folder")
+    def pick_folder():
+        return {"path": app.state.pick_folder()}
 
 
 @app.get("/api/browse")
@@ -1269,7 +1281,7 @@ def codex_rollout(cwd: str, since: float = 0, root: Path | None = None) -> Path 
         except (OSError, ValueError, AttributeError):
             continue
         # Only the terminal CLI's own threads: not Codex Desktop, subagents or guardian reviews.
-        if os.path.normcase(meta.get("cwd") or "") == os.path.normcase(cwd) and meta.get("originator") == "codex-tui" \
+        if os.path.normcase(str(meta.get("cwd") or "")) == os.path.normcase(cwd) and meta.get("originator") == "codex-tui" \
                 and meta.get("thread_source", "user") == "user" and not isinstance(meta.get("source"), dict):
             found = f
             break
@@ -1524,7 +1536,7 @@ def claude_sub(meta: Path, now: float, keep: float = SUB_KEEP) -> dict | None:
         mt = max(meta.stat().st_mtime, f.stat().st_mtime)
         if now - mt > keep:
             return None
-        m = json.loads(meta.read_text())
+        m = json.loads(meta.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(m, dict):
@@ -2343,7 +2355,7 @@ def codex_names(index: Path | None = None) -> dict[str, str]:
         mtime = index.stat().st_mtime
         if mtime != _codex_names.get(index, (0.0,))[0]:
             names = {}
-            for raw in index.read_text().splitlines():
+            for raw in index.read_text(encoding="utf-8").splitlines():
                 with contextlib.suppress(ValueError, AttributeError):
                     r = json.loads(raw)
                     if isinstance(r.get("thread_name"), str):
@@ -2909,7 +2921,7 @@ def remote_name(cwd: str, want: str = "") -> str:
 async def ws_remote(ws: WebSocket):
     """The wrapper's socket. In: {"t":"hello",agent,cwd,name,cols,rows}, then output as binary frames and
     {"t":"size",cols,rows}. Out: {"t":"name",name}, then {"t":"i",d} (typed input) and {"t":"kill"}."""
-    if not await connection_allowed(ws) or not origin_ok(ws.headers):
+    if WINDOWS or not await connection_allowed(ws) or not origin_ok(ws.headers):
         await ws.close(code=4403)
         return
     await ws.accept()
@@ -2988,6 +3000,8 @@ def mirror_path(rel: str) -> Path:
 async def api_windows_upload(request: Request, path: str, offset: int = 0, mtime: float = 0):
     """The body replaces the file, or with offset = the mirrored size, is appended (growing .jsonl transcripts).
     A wrong offset gets 409 with the size we have, and the uploader sends the whole file."""
+    if WINDOWS:
+        raise HTTPException(404, "Transcript mirroring is unavailable on this PC.")
     dest = mirror_path(path)
     have = dest.stat().st_size if dest.is_file() else 0
     if offset and (offset != have or dest.suffix != ".jsonl"):

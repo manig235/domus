@@ -241,6 +241,17 @@ async def mirror(pty: Pty, con, link: Link) -> None:
 
 
 def run_cli(agent: str, args: list[str]) -> int:
+    if not shutil.which(agent):
+        log(f"Cannot find {agent} on PATH. Install the CLI or open a terminal where {agent} --version works.")
+        return 127
+    try:
+        from websockets.asyncio.client import connect  # noqa: F401
+        if os.name == "nt":
+            from winpty import PtyProcess  # noqa: F401
+    except ImportError:
+        log('Install the helper dependencies in this Python environment: python -m pip install --upgrade "websockets>=13"' +
+            (" pywinpty" if os.name == "nt" else ""))
+        return 2
     with Console() as con:
         cols, rows = con.size()
         pty = Pty([agent, *args], cols, rows)

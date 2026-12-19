@@ -25,6 +25,12 @@ import wm  # noqa: E402
 import uvicorn  # noqa: E402
 from websockets.asyncio.client import connect  # noqa: E402
 
+with patch.object(wm, "SERVER", "https://example.test"), patch.object(wm.shutil, "which", return_value=None), \
+        patch.object(wm, "log") as log, patch.object(wm, "Console") as console:
+    assert wm.main(["agy"]) == 127
+    assert "agy" in log.call_args.args[0]
+    console.assert_not_called()
+
 tmp = Path(tempfile.mkdtemp())
 server.WIN_ROOT = tmp / "mirror"
 server.PROJECTS, server.CODEX_SESSIONS = tmp / "none/projects", tmp / "none/sessions"  # keep this PC's own history out
@@ -63,7 +69,8 @@ port = sock.getsockname()[1]
 sock.close()
 srv = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning",
                                    lifespan="off", proxy_headers=False))
-threading.Thread(target=srv.run, daemon=True).start()
+server_thread = threading.Thread(target=srv.run, daemon=True)
+server_thread.start()
 while not srv.started:
     time.sleep(0.05)
 URL = f"http://127.0.0.1:{port}"
@@ -333,4 +340,6 @@ past = time.time() - 60
 os.utime(mirror / rel, (past, past))  # written before the session below started
 asyncio.run(live())
 srv.should_exit = True
+server_thread.join(timeout=10)
+assert not server_thread.is_alive(), "Test server failed to stop"
 print("check_windows: ok (live session)")
