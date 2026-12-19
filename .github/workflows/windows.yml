@@ -1,0 +1,43 @@
+name: Windows desktop
+on:
+  push:
+    branches: [windows-local]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          python-version: '3.13'
+          version: '0.13.10'
+          activate-environment: true
+          no-project: true
+      - name: Build desktop and per-user installer
+        run: |
+          uv pip install fastapi pydantic uvicorn python-multipart 'websockets>=15' pywinpty pyinstaller pillow
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./windows/build.ps1
+      - name: Install and test the frozen application
+        run: |
+          $dir = "$env:RUNNER_TEMP\Domus Test"
+          $install = Start-Process dist/Domus-Setup.exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($install.ExitCode) { throw "Installer failed" }
+          $test = Start-Process "$dir\Domus.exe" -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode) {
+            Get-Content domus-test-error.txt -ErrorAction Continue
+            throw "Installed app failed"
+          }
+          $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
+          if ($remove.ExitCode -or (Test-Path "$dir\Domus.exe")) { throw "Uninstall failed" }
+          Compress-Archive -Path dist/Domus -DestinationPath dist/Domus-Windows-x64.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Domus-Windows
+          path: |
+            dist/Domus-Setup.exe
+            dist/Domus-Windows-x64.zip

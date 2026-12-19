@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import ipaddress
 import json
@@ -25,7 +24,6 @@ import stat
 import struct
 import subprocess
 import tempfile
-import termios
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -40,6 +38,13 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, WebSocket, WebS
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    from . import native
+else:
+    import fcntl
+    import termios
 
 HOME = Path.home()
 BASE = Path(__file__).resolve().parent
@@ -71,6 +76,9 @@ async def lifespan(_app):
     task = asyncio.create_task(codex_watch())
     yield
     task.cancel()
+    if WINDOWS:
+        for pane in native.sessions():
+            await asyncio.to_thread(native.stop, pane["name"])
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -211,6 +219,8 @@ def tmux(*args: str) -> str:
 
 
 def session_exists(name: str) -> bool:
+    if WINDOWS:
+        return any(p["name"] == name for p in native.sessions())
     return run(TMUX, "has-session", "-t", f"={name}").returncode == 0
 
 
@@ -220,6 +230,8 @@ AGENT_COMMANDS = {"claude": "claude", "cswap": "claude", "codex": "codex", "agy"
 
 
 def list_sessions() -> list[dict]:
+    if WINDOWS:
+        return native.sessions()
     fmt = "\t".join(
         "#{%s}" % k
         for k in (
@@ -315,7 +327,7 @@ def tool_paths() -> dict[str, str | None]:
 
 @app.get("/api/setup")
 def api_setup():
-    return {"tools": {name: path is not None for name, path in tool_paths().items()}}
+    return {"tools": {name: path is not None for name, path in tool_paths().items()}, **({"windowsLocal": True} if WINDOWS else {})}
 
 
 @app.get("/api/sessions")
@@ -531,14 +543,18 @@ def home_path(path: str) -> Path:
     path = path.strip() or "~"
     p = HOME / path[2:] if path == "~" or path.startswith("~/") else HOME / path  # HOME / "/abs" is "/abs"
     p, home = p.resolve(), HOME.resolve()
+    if WINDOWS and p.drive and not p.drive.startswith("\\"):
+        return p
     if p != home and home not in p.parents:
         raise HTTPException(403, "Only folders inside your home folder.")
     return p
 
 
 def home_tilde(p: Path) -> str:
+    if WINDOWS and not p.is_relative_to(HOME.resolve()):
+        return p.as_posix()
     rel = p.relative_to(HOME.resolve())
-    return "~" if rel == Path(".") else f"~/{rel}"
+    return "~" if rel == Path(".") else f"~/{rel.as_posix()}"
 
 
 @app.get("/api/browse")
@@ -634,6 +650,9 @@ def api_profile_login(profile_id: str):
     cli = profile_command(agent, agent_executable(agent), profile_id)
     login_flags = "--device-auth" if agent == "codex" else "--no-browser"
     name = f"login-{secrets.token_hex(8)}"
+    if WINDOWS:
+        return native.start(name, HOME, [agent_executable(agent), "login", login_flags], agent,
+                            profile=profile, home=profile_home(profile_id), login=True)
     command = f"{cli} login {login_flags}; {login_shell()}"
     tmux("new-session", "-d", "-s", name, "-c", str(HOME), "-x", "120", "-y", "40", command,
          ";", "set-option", "-t", f"={name}:", "@agent", "shell",
@@ -700,6 +719,18 @@ def api_create(body: NewSession):
         raise HTTPException(400, "This profile belongs to a different agent.")
     model = check_model(agent, body.model) if agent != "shell" else ""
     effort = check_effort(agent, body.effort)
+    if WINDOWS:
+        if agent == "shell":
+            argv = [str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"),
+                    "-NoLogo", "-NoProfile"]
+        else:
+            flags = agent_command(body.account, "agent", model, body.resume, effort, native=True)
+            argv = [agent_executable(agent), *shlex.split(flags)[1:]]
+        result = native.start(body.name, folder, argv, agent, model, effort,
+                              require_profile(profile_id, include_hidden=True) if profile_id else None,
+                              profile_home(profile_id) if profile_id else None)
+        remember_transcript(body.name, past["file"] if past else "")
+        return result
     if body.account == "shell":
         command = login_shell()
     else:
@@ -878,6 +909,8 @@ def codex_model(name: str, model: str, effort: str) -> None:
 @app.post("/api/sessions/{name}/model")
 def api_set_model(name: str, body: SetModel):
     """Switch a running Claude or Codex session's model and/or effort for this session only; records @model/@effort."""
+    if WINDOWS:
+        raise HTTPException(400, "Change models inside the terminal on Windows.")
     s = next((s for s in list_sessions() if s["name"] == name), None)
     if not s:
         raise HTTPException(404, "No such session.")
@@ -921,7 +954,10 @@ def api_rename(name: str, body: Rename):
     if body.name != name:
         if session_exists(body.name):
             raise HTTPException(409, f"A session named {body.name} already exists.")
-        tmux("rename-session", "-t", f"={name}", body.name)
+        if WINDOWS:
+            native.rename(name, body.name)
+        else:
+            tmux("rename-session", "-t", f"={name}", body.name)
         rename_keys(name, body.name)
     return {"name": body.name}
 
@@ -940,6 +976,8 @@ def api_text(name: str, since: str = "", lines: int = 1500):
     """Pane text + scrollback with colors (-e), wrapped lines joined (-J), for the Reader view."""
     if not NAME_RE.match(name) or not session_exists(name):
         raise HTTPException(404, "No such session.")
+    if WINDOWS:
+        raise HTTPException(400, "Use Terminal on Windows.")
     lines = max(50, min(lines, 5000))
     out = run(TMUX, "capture-pane", "-p", "-e", "-J", "-S", f"-{lines}", "-t", f"={name}:")
     if out.returncode:
@@ -996,7 +1034,8 @@ _transcripts: dict[str, str] = _load_json(TRANSCRIPTS_FILE)
 
 
 def under(p: Path, root: Path) -> bool:
-    return str(p.resolve()).startswith(str(root.resolve()) + "/")
+    resolved, base = p.resolve(), root.resolve()
+    return resolved != base and resolved.is_relative_to(base)
 
 
 def local_transcript(p: Path) -> bool:
@@ -1227,7 +1266,7 @@ def codex_rollout(cwd: str, since: float = 0, root: Path | None = None) -> Path 
         except (OSError, ValueError, AttributeError):
             continue
         # Only the terminal CLI's own threads: not Codex Desktop, subagents or guardian reviews.
-        if meta.get("cwd") == cwd and meta.get("originator") == "codex-tui" \
+        if os.path.normcase(meta.get("cwd") or "") == os.path.normcase(cwd) and meta.get("originator") == "codex-tui" \
                 and meta.get("thread_source", "user") == "user" and not isinstance(meta.get("source"), dict):
             found = f
             break
@@ -1708,7 +1747,7 @@ def api_chat(name: str, since: str = "", fb: int = 0, coach: str = ""):
         scope["host"] = pane["host"]
     r["subagents"] = [{**sub, **scope} for sub in subagents_for(path, pane["agent"], profile)]
     # shortcut: no screen to read choice prompts off for a Windows session (no tmux); the Terminal view still works
-    r["choices"] = None if pane.get("host") else screen_choices(run(TMUX, "capture-pane", "-p", "-J", "-t", f"={name}:").stdout)
+    r["choices"] = None if WINDOWS or pane.get("host") else screen_choices(run(TMUX, "capture-pane", "-p", "-J", "-t", f"={name}:").stdout)
     return r
 
 
@@ -1975,7 +2014,7 @@ def _coach_config_dir() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config").expanduser() / "domus" / "coaches"
 
 
-_COACH_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+_COACH_DIR_FLAGS = 0 if WINDOWS else os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def _coach_read_file(directory: int, name: str) -> str | None:
@@ -2039,6 +2078,8 @@ def get_coach(coach: str = ""):
 
 @app.post("/api/coach")
 def save_coach(settings: CoachSettings):
+    if WINDOWS:
+        raise HTTPException(400, "Language Coach is unavailable in the Windows preview.")
     try:
         home, relative = _coach_report_path(settings.directory, resolve=True)
         path = home / relative
@@ -2440,7 +2481,10 @@ async def api_kill(name: str):
         return {"ok": True}
     if not NAME_RE.match(name) or not await asyncio.to_thread(session_exists, name):
         raise HTTPException(404, "No such session.")
-    await asyncio.to_thread(tmux, "kill-session", "-t", f"={name}")
+    if WINDOWS:
+        await asyncio.to_thread(native.stop, name)
+    else:
+        await asyncio.to_thread(tmux, "kill-session", "-t", f"={name}")
     return {"ok": True}
 
 
@@ -2646,7 +2690,7 @@ def codex_poll(seen: dict[str, tuple[str, int, bool]]) -> list[tuple[str, str, s
         if fresh and last:  # catching up on an existing rollout: set the state quietly
             out.append(last)
         running = last[1] == "running" if last else (_status.get(name) or {}).get("state") in ("running", "waiting")
-        if running:
+        if running and not WINDOWS:
             screen = run(TMUX, "capture-pane", "-p", "-t", f"={name}:").stdout
             prompt = next((ph for ph in CODEX_APPROVAL if ph in screen), None)
             if prompt and not waiting:
@@ -2744,6 +2788,8 @@ async def ws_terminal(ws: WebSocket, name: str):
         await ws.close(code=4403)  # before accept -> handshake refused, nothing leaks
         return
     await ws.accept()
+    if WINDOWS:
+        return await native.attach(ws, name)
     if r := _remote.get(name):
         await remote_view(ws, r)
         return
