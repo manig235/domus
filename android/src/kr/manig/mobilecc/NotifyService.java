@@ -177,7 +177,7 @@ public class NotifyService extends Service {
                 new Intent(this, NotifyService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CH_STATUS)
                 .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-                .setContentTitle("Claude tmux")
+                .setContentTitle("Domus")
                 .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)

@@ -5,6 +5,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const coarse = matchMedia("(pointer: coarse)").matches;
 const NAME_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const APP_TITLE = document.title;
 
 const svg = (d, extra = "") => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${d}</svg>`;
 const I = {
@@ -27,15 +28,52 @@ const I = {
   chat: svg('<path d="M20 12a7.5 7.5 0 0 1-11 6.6L4.5 20l1.4-4.2A7.5 7.5 0 1 1 20 12z"/>'),
   down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   folder: svg('<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'),
+  accounts: svg('<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/>'),
+  help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2l-1.5 1.2v1.3M12 16.5h.01"/>'),
   file: svg('<path d="M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M13.5 3.5V9H19"/>'),
   image: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.5-4.5-8.5 8.5"/>'),
   android: svg('<path d="M5.5 16.5v-4a6.5 6.5 0 0 1 13 0v4z"/><path d="M8 7.5L6.5 5M16 7.5L17.5 5"/><circle cx="9.5" cy="12.5" r=".9" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12.5" r=".9" fill="currentColor" stroke="none"/>'),
+  edit: svg('<path d="M14.5 5.5l4 4M4.5 19.5l1-4.5L16 4.5a1.4 1.4 0 0 1 2 0l1.5 1.5a1.4 1.4 0 0 1 0 2L9 18.5z"/>'),
+  popout: svg('<path d="M13.5 4.5h6v6M19.5 4.5l-8 8M17.5 13.5v5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1h5"/>'),
+  close: svg('<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>'),
   alert: svg('<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M12 7.5v5.5M12 16.2v.3" stroke="#1b1c1e" stroke-width="2.2"/>'),
+  // agent marks (monochrome, brand-like): Claude spark, OpenAI-style knot, Gemini star, shell prompt
+  claude: svg('<path d="M12 3v6.5M12 14.5V21M3 12h6.5M14.5 12H21M5.6 5.6l4.6 4.6M13.8 13.8l4.6 4.6M18.4 5.6l-4.6 4.6M10.2 13.8l-4.6 4.6"/>', 'stroke-width="2.4"'),
+  codex: svg('<ellipse cx="12" cy="12" rx="8.5" ry="3.6"/><ellipse cx="12" cy="12" rx="8.5" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="8.5" ry="3.6" transform="rotate(120 12 12)"/>'),
+  gemini: svg('<path d="M12 2.5C12.6 7.6 16.4 11.4 21.5 12 16.4 12.6 12.6 16.4 12 21.5 11.4 16.4 7.6 12.6 2.5 12 7.6 11.4 11.4 7.6 12 2.5z" fill="currentColor" stroke="none"/>'),
+  shell: svg('<path d="M4.5 7l5 5-5 5M12 17.5h7.5"/>', 'stroke-width="2.2"'),
 };
+const AGENT_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", shell: "Shell" };
+const agentIcon = (a) => AGENT_NAMES[a] ? `<span class="agent-ic" role="img" aria-label="${AGENT_NAMES[a]}" title="${AGENT_NAMES[a]}">${I[a]}</span>` : "";
+const WIN_GROUP = "Windows PC"; // the Windows PC's `wm` sessions and past conversations, whatever their folder
+const winBadge = (x) => (x?.host ? '<span class="badge neutral">Windows</span>' : "");
+const profileName = (x) => x?.profile
+  ? state.profiles?.find((p) => p.id === x.profile)?.label || x.profileLabel || ""
+  : x?.profileLabel || "";
+const profileBadge = (x) => {
+  const label = profileName(x);
+  return label ? `<span class="badge neutral profile-badge" title="Account: ${esc(label)}">${esc(label)}</span>` : "";
+};
+const conversationKey = (x) => JSON.stringify([x.agent, x.id, x.profile || "", x.host || ""]);
+const conversationScope = (x) => new URLSearchParams({ profile: x.profile || "", host: x.host || "" });
+// "" = the CLI's default (no flag). Keep in step with MODELS in server.py.
+const MODELS = { claude: ["opus", "sonnet", "haiku"], codex: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"], gemini: ["gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen"] };
+// "" = no flag. Claude and agy: --effort X; Codex: -c model_reasoning_effort=X. Keep in step with EFFORTS in server.py.
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// a running pane's select: Claude's model has a real "Default"; otherwise "" is only a placeholder for "not recorded"
+const paneOptions = (agent, kind) => ["", ...(kind === "model" ? MODELS[agent] : EFFORTS)].map((v) => {
+  const dflt = kind === "model" && agent === "claude";
+  return `<option value="${esc(v)}"${v || dflt ? "" : " disabled"}>${v ? esc(v) : dflt ? "Default" : kind}</option>`;
+}).join("");
+const subModel = (b) => [b.model, b.effort].filter(Boolean).join(" · ");
 
 function setIcon(sel, icon) { $(sel).innerHTML = icon; }
 setIcon("#btn-refresh", I.refresh);
 setIcon("#btn-files", I.folder);
+setIcon("#btn-setup", I.help);
+setIcon("#btn-accounts", I.accounts);
+setIcon("#desk-accounts", I.accounts);
+setIcon("#account-close", I.close);
 setIcon("#btn-files-back", I.back);
 setIcon("#btn-files-refresh", I.refresh);
 setIcon("#btn-files-upload", I.upload);
@@ -51,6 +89,7 @@ $("#btn-new").innerHTML = I.plus + "<span>New session</span>";
 const state = {
   sessions: [],
   accounts: null,
+  profiles: null,
   current: null,
   fromHome: false,
   fontSize: Math.min(20, Math.max(9, +localStorage.getItem("fontSize") || (coarse ? 12 : 14))),
@@ -64,7 +103,13 @@ async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { ...headers, ...(opts.headers || {}) } });
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
-  if (!res.ok) throw new Error((data && data.detail) || `${res.status} ${res.statusText}`);
+  if (!res.ok) {
+    const detail = data?.detail;
+    const message = Array.isArray(detail) ? detail.map((issue) => issue.msg).filter(Boolean).join(" ") : detail;
+    const err = new Error(message || `${res.status} ${res.statusText}`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -119,7 +164,7 @@ function closeSheet(instant) {
 }
 $("#scrim").addEventListener("click", () => closeSheet());
 document.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeSheet(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openSheetEl) closeSheet(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openSheetEl && !$("dialog[open]")) closeSheet(); });
 
 // drag the handle / header down to dismiss
 document.querySelectorAll(".sheet").forEach((sheet) => {
@@ -154,6 +199,7 @@ function menu({ title, desc = "", items = [], actions = [], bodyHTML = "" }) {
   items.forEach((it) => {
     const b = document.createElement("button");
     b.className = "cell pressable" + (it.negative ? " negative" : "");
+    if (it.dialog) b.setAttribute("aria-haspopup", "dialog");
     b.innerHTML = `<div class="lead">${it.icon || ""}</div><div class="body"><div class="label"><span></span></div>${it.desc ? '<div class="desc"></div>' : ""}</div>`;
     $(".label span", b).textContent = it.label;
     if (it.desc) $(".desc", b).textContent = it.desc;
@@ -173,60 +219,84 @@ function menu({ title, desc = "", items = [], actions = [], bodyHTML = "" }) {
   openSheet($("#sheet-menu"));
 }
 
+/* ------------------------------------------------------------ first-run setup */
+const SETUP_KEY = "setupDismissed";
+const SETUP_SETTINGS = ["desk", "deskFolders", "deskOrder", "sideW", "fontSize", "view", "theme", "winNotify", "englishFb"];
+const SETUP_TOOLS = ["tmux", "claude", "codex", "agy", "cswap", "ssh"];
+const setupDialog = $("#setup-dialog");
+const setupStatus = $("#setup-status");
+const setupTools = $("#setup-tools");
+const setupStart = $("#setup-start");
+let offerSetup = false;
+let setupCheck;
+
+async function openSetup() {
+  if (setupDialog.open) return;
+  offerSetup = false;
+  setupCheck?.abort();
+  setupCheck = new AbortController();
+  const { signal } = setupCheck;
+  setupDialog.showModal();
+  setupStatus.textContent = "Checking for tools…";
+  setupTools.replaceChildren();
+  setupStart.disabled = true;
+  try {
+    const { tools } = await api("/api/setup", { signal });
+    if (!SETUP_TOOLS.every((name) => typeof tools?.[name] === "boolean")) throw new Error("Tool status unavailable");
+    if (signal.aborted) return;
+    setupTools.innerHTML = SETUP_TOOLS.map((name) => {
+      const found = tools[name];
+      const required = name === "tmux";
+      const status = found ? "Detected" : required ? "Required" : "Not detected";
+      const style = found ? "positive" : required ? "cautionary" : "neutral";
+      return `<li><code>${name}</code><span class="badge ${style}">${status}</span></li>`;
+    }).join("");
+    setupStatus.textContent = tools.tmux ? "tmux is available for shell sessions." : "Install tmux on the session host, then reopen Setup to check again.";
+    setupStart.disabled = !tools.tmux;
+  } catch {
+    if (signal.aborted) return;
+    setupStatus.textContent = "Tool status is unavailable. Reopen Setup to check again.";
+    setupStart.disabled = false;
+  }
+}
+
+setIcon("#setup-close", I.close);
+$("#desk-setup").insertAdjacentHTML("beforeend", I.chevronR);
+for (const button of [$("#btn-setup"), $("#desk-setup")]) button.addEventListener("click", openSetup);
+for (const button of [$("#setup-close"), $("#setup-dismiss")]) button.addEventListener("click", () => setupDialog.close());
+setupDialog.addEventListener("close", () => localStorage.setItem(SETUP_KEY, "1"));
+setupStart.addEventListener("click", () => {
+  setupDialog.close();
+  openNewSession(null, "shell");
+  requestAnimationFrame(() => { if (openSheetEl === $("#sheet-new")) form.dir.focus(); });
+});
+
 /* ------------------------------------------------------------ home */
 async function loadSessions() {
   try {
     const { sessions } = await api("/api/sessions");
     state.sessions = sessions;
-    renderSessions();
+    renderDesk();
     updateTermSubtitle();
     updateSteer();
+    if (offerSetup) {
+      offerSetup = false;
+      if (!sessions.length && (desk.on || homeOn()) && !openSheetEl && !$("dialog[open]") && $("#sub-view").hidden) openSetup();
+    }
   } catch (err) {
+    state.homeHTML = "";
     $("#sessions").innerHTML = `<div class="empty"><div class="t-headline2">Can't reach the server</div><div class="t-body2"></div></div>`;
     $("#sessions .t-body2").textContent = err.message;
   }
 }
 
-function renderSessions() {
-  const box = $("#sessions");
-  if (!state.sessions.length) {
-    box.innerHTML = `<div class="list"><div class="empty"><div class="t-headline2">No sessions yet</div><div class="t-body2">Start one with “New session”.</div></div></div>`;
-    return;
-  }
-  box.innerHTML = `<div class="list">${state.sessions.map((s) => {
-    const isClaude = s.command === "claude";
-    const st = isClaude && s.status ? s.status : null;
-    const desc = [s.path, s.command, ago(st && st.state !== "running" ? st.ts : s.activity)].filter(Boolean).map(esc).join(" · ");
-    const STATUS = {
-      running: ['<span class="badge running"><i></i>Running</span>'],
-      done: ['<span class="badge positive">Done</span>'],
-      waiting: ['<span class="badge cautionary">Needs approval</span>'],
-      idle: ['<span class="badge neutral">Stopped</span>'],
-    };
-    const badge = st && STATUS[st.state] ? STATUS[st.state][0] : "";
-    const preview = st && st.message && (st.state === "done" || st.state === "waiting") ? `<div class="preview">${esc(st.message)}</div>` : "";
-    return `<div class="cell pressable" role="button" tabindex="0" data-name="${esc(s.name)}">
-      <div class="lead${isClaude ? " claude" : ""}">${isClaude ? I.sparkle : I.terminal}</div>
-      <div class="body">
-        <div class="label"><span>${esc(s.name)}</span>${badge}${s.attached ? `<span class="badge neutral">${s.attached > 1 ? `${s.attached} attached` : "Attached"}</span>` : ""}</div>
-        <div class="desc">${desc}</div>${preview}
-      </div>
-      <button class="icon-btn trail" data-more aria-label="Options for ${esc(s.name)}">${I.more}</button>
-    </div>`;
-  }).join("")}</div>`;
-}
-
-$("#sessions").addEventListener("click", (e) => {
-  const cell = e.target.closest(".cell[data-name]");
-  if (!cell) return;
-  const name = cell.dataset.name;
-  if (e.target.closest("[data-more]")) sessionMenu(name);
-  else openSession(name);
-});
-$("#sessions").addEventListener("keydown", (e) => {
-  const cell = e.target.closest(".cell[data-name]");
-  if (cell && e.key === "Enter") openSession(cell.dataset.name);
-});
+const STATUS = {
+  running: '<span class="badge running"><i></i>Running</span>',
+  done: '<span class="badge positive">Done</span>',
+  waiting: '<span class="badge cautionary">Needs approval</span>',
+  idle: '<span class="badge neutral">Stopped</span>',
+};
+const statusBadge = (st) => (st && STATUS[st.state]) || "";
 
 function sessionMenu(name) {
   const s = state.sessions.find((x) => x.name === name);
@@ -235,6 +305,8 @@ function sessionMenu(name) {
     desc: s ? `${s.path} · ${s.command}` : "",
     items: [
       { icon: I.open, label: "Open", onClick: () => openSession(name) },
+      coachMenuItem(),
+      { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
     ],
   });
@@ -243,7 +315,8 @@ function sessionMenu(name) {
 function confirmKill(name) {
   menu({
     title: `End “${name}”?`,
-    desc: "This kills the tmux session and everything running in it, including Claude. It can't be undone.",
+    desc: sessionInfo(name)?.host ? "This ends the CLI on the Windows PC (its wm window closes). It can't be undone."
+      : "This kills the tmux session and everything running in it, including Claude. It can't be undone.",
     actions: [
       { label: "Cancel" },
       {
@@ -267,10 +340,15 @@ function confirmKill(name) {
 
 async function loadAccounts() {
   try {
-    const { accounts } = await api("/api/accounts");
-    state.accounts = accounts;
-  } catch { state.accounts = []; }
+    const { profiles, claude } = await api("/api/profiles");
+    state.profiles = profiles;
+    state.accounts = claude;
+  } catch (err) { return err; }
   renderAccounts();
+  renderProfiles();
+  renderAccountManager();
+  renderDesk();
+  updateTermSubtitle();
 }
 
 function meter(label, pct) {
@@ -279,12 +357,10 @@ function meter(label, pct) {
   return `<span class="meter ${cls}">${label} <i><b style="width:${Math.min(100, pct)}%"></b></i> ${Math.round(pct)}%</span>`;
 }
 
-function renderAccounts() {
-  const list = state.accounts || [];
-  $("#accounts").hidden = $("#accounts-label").hidden = !list.length;
-  $("#accounts").innerHTML = list.map((a) => `
+function claudeAccountRows(list) {
+  return list.map((a) => `
     <div class="cell">
-      <div class="lead${a.active ? " claude" : ""}"><span class="t-label1" style="font-weight:700">${a.number}</span></div>
+      <div class="lead${a.active ? " claude" : ""}"><span class="t-label1" style="font-weight:700">${esc(a.number)}</span></div>
       <div class="body">
         <div class="label"><span>${esc(a.label)}</span>${a.plan ? `<span class="badge neutral">${esc(a.plan)}</span>` : ""}${a.active ? '<span class="badge brand">Active</span>' : ""}</div>
         <div class="usage">${meter("5h", a.fiveHour)}${meter("7d", a.sevenDay)}</div>
@@ -292,10 +368,148 @@ function renderAccounts() {
     </div>`).join("");
 }
 
-$("#btn-refresh").addEventListener("click", () => { buzz(); loadSessions(); loadAccounts(); });
+function renderAccounts() {
+  const list = state.accounts || [];
+  $("#accounts").hidden = $("#accounts-label").hidden = !list.length;
+  $("#accounts").innerHTML = claudeAccountRows(list);
+}
+
+const PROFILE_AGENTS = ["codex", "gemini"];
+const accountDialog = $("#account-dialog");
+const profileEditor = $("#profile-editor");
+const profileLabel = $("#profile-label");
+const profileStatus = $("#account-status");
+let profileEdit = null;
+let profilesBusy = false;
+
+function renderAccountManager() {
+  if (!accountDialog.open || state.profiles === null) return;
+  const claude = state.accounts || [];
+  $("#profile-list").innerHTML = PROFILE_AGENTS.map((agent) => {
+    const rows = state.profiles.filter((p) => p.agent === agent).map((p) => `
+      <div class="profile-row" data-id="${esc(p.id)}">
+        <strong class="t-body2">${esc(p.label)}</strong>
+        <div class="profile-row-actions">
+          <button type="button" class="btn sm outlined assistive" data-profile-action="login" aria-label="Sign in to ${esc(p.label)}">Sign in</button>
+          <button type="button" class="icon-btn" data-profile-action="rename" aria-label="Rename ${esc(p.label)}" title="Rename">${I.edit}</button>
+          <button type="button" class="icon-btn" data-profile-action="remove" aria-label="Remove ${esc(p.label)}" title="Remove">${I.trash}</button>
+        </div>
+      </div>`).join("");
+    return `<section class="profile-group"><h3 class="t-label1">${AGENT_NAMES[agent]}</h3>
+      <div class="profile-row"><span class="t-body2">Default CLI login</span></div>
+      ${rows}</section>`;
+  }).join("") + `<section class="profile-group"><h3 class="t-label1">Claude accounts · cswap</h3>
+    ${claude.length ? `<div class="list">${claudeAccountRows(claude)}</div>` : `<p class="t-body2">Default Claude CLI login</p>`}
+  </section>`;
+}
+
+function profileView(action, profile) {
+  profileEdit = action ? { action, profile } : null;
+  $("#account-main").hidden = !!action;
+  profileEditor.hidden = !action;
+  profileStatus.textContent = "";
+  if (!action) { $("#add-profile").focus(); return; }
+  const add = action === "add", remove = action === "remove";
+  $("#profile-agent-field").hidden = !add;
+  $("#profile-agent").value = profile?.agent || "codex";
+  $("#profile-fields").hidden = remove;
+  profileLabel.disabled = remove;
+  profileLabel.value = profile?.label || "";
+  const confirmation = $("#profile-remove-message"), save = $("#profile-save");
+  confirmation.hidden = !remove;
+  confirmation.textContent = remove ? `Remove “${profile.label}” from the account list? Its sign-in data will be kept.` : "";
+  save.textContent = add ? "Add profile" : remove ? "Remove profile" : "Save name";
+  save.classList.toggle("negative", remove);
+  save.classList.toggle("primary", !remove);
+  if (remove) $("#profile-back").focus();
+  else { profileLabel.focus(); profileLabel.select(); }
+}
+
+async function openAccounts() {
+  if (accountDialog.open || profilesBusy) return;
+  accountDialog.showModal();
+  profileView();
+  $("#account-close").focus();
+  renderAccountManager();
+  const main = $("#account-main");
+  main.inert = true;
+  profileStatus.textContent = "Loading accounts…";
+  const error = await loadAccounts();
+  main.inert = false;
+  if (accountDialog.open) profileStatus.textContent = error?.message || "";
+}
+
+$("#btn-accounts").addEventListener("click", openAccounts);
+$("#desk-accounts").addEventListener("click", openAccounts);
+$("#account-close").addEventListener("click", () => accountDialog.close());
+$("#add-profile").addEventListener("click", () => profileView("add"));
+$("#profile-back").addEventListener("click", () => profileView());
+
+async function runProfileAction(button, action) {
+  if (profilesBusy) return;
+  profilesBusy = true;
+  const view = button.closest("#account-main, #profile-editor");
+  view.inert = true;
+  profileStatus.textContent = "Working…";
+  try { await action(); }
+  catch (err) { profileStatus.textContent = err.message; }
+  finally {
+    profilesBusy = false;
+    view.inert = false;
+    if (accountDialog.open && !view.hidden && button.isConnected) button.focus();
+  }
+}
+
+$("#profile-list").addEventListener("click", (e) => {
+  const button = e.target.closest("[data-profile-action]");
+  if (!button || profilesBusy) return;
+  const profile = state.profiles.find((p) => p.id === button.closest("[data-id]").dataset.id);
+  if (!profile) return;
+  const action = button.dataset.profileAction;
+  if (action !== "login") { profileView(action, profile); return; }
+  runProfileAction(button, async () => {
+    const { name } = await api(`/api/profiles/${encodeURIComponent(profile.id)}/login`, { method: "POST" });
+    accountDialog.close();
+    closeSheet();
+    await loadSessions();
+    openSession(name, "term");
+  });
+});
+
+profileEditor.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!profileEdit) return;
+  const { action, profile } = profileEdit;
+  const label = profileLabel.value.trim();
+  if (action !== "remove" && !label) {
+    profileStatus.textContent = "Enter a profile name.";
+    profileLabel.focus();
+    return;
+  }
+  runProfileAction($("#profile-save"), async () => {
+    const path = profile ? `/api/profiles/${encodeURIComponent(profile.id)}` : "/api/profiles";
+    if (action === "add") {
+      await api(path, { method: "POST", body: JSON.stringify({ agent: $("#profile-agent").value, label }) });
+    } else if (action === "rename") {
+      await api(path, { method: "PATCH", body: JSON.stringify({ label }) });
+    } else {
+      await api(path, { method: "DELETE" });
+    }
+    const error = await loadAccounts();
+    if (accountDialog.open) {
+      profileView();
+      if (error) profileStatus.textContent = error.message;
+    }
+    loadSessions();
+    loadHistory();
+  });
+});
+
+$("#btn-refresh").addEventListener("click", () => { buzz(); loadSessions(); loadAccounts(); loadHistory(); loadUsage(); });
 
 /* ------------------------------------------------------------ new session */
-const form = { dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto" };
+const form = { dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "" };
+const accAgent = (acc) => (["codex", "gemini", "shell"].includes(acc) ? acc : "claude");
 
 const baseName = (p) => p.replace(/\/+$/, "").split("/").pop().replace(/^~$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
@@ -328,23 +542,66 @@ function validateNew() {
   return ok;
 }
 
-function renderAccountChips() {
-  const opts = [{ id: "auto", label: "Claude", meta: "auto account" }];
-  (state.accounts || []).forEach((a) => opts.push({ id: String(a.number), label: `Claude #${a.number}`, meta: a.label }));
-  opts.push({ id: "codex", label: "Codex" }, { id: "gemini", label: "Gemini" }, { id: "shell", label: "Shell only" });
-  $("#account-chips").innerHTML = opts.map((o) => `<button type="button" class="chip" data-acc="${esc(o.id)}" aria-pressed="${o.id === form.account}">${esc(o.label)}${o.meta ? ` <span class="meta">${esc(o.meta)}</span>` : ""}</button>`).join("");
-  const hint = {
-    auto: "Runs cswap run: the folder's mapped account, or your default.",
-    codex: "Runs Codex CLI.",
-    gemini: "Runs Gemini CLI.",
-    shell: "A plain login shell, no Claude.",
-  };
-  $("#account-msg").textContent = hint[form.account] || `Runs cswap run ${form.account}.`;
+// single-choice chip rows ("Default" = no flag): model and effort for every agent but Shell
+const choiceChips = (key, list, cur) => `<div class="chips" role="radiogroup" aria-label="${key}" data-opt="${key}">${["", ...list].map((v) =>
+  `<button type="button" class="chip" role="radio" data-v="${esc(v)}" aria-checked="${v === cur}">${v ? esc(v) : "Default"}</button>`).join("")}</div>`;
+
+function renderAgentOpts(agent) {
+  $("#agent-opts").hidden = agent === "shell";
+  $("#agent-opts").innerHTML = agent === "shell" ? "" :
+    `<div class="opt-row"><span>Model</span>${choiceChips("model", MODELS[agent], form.model)}</div>` +
+    `<div class="opt-row"><span>Effort</span>${choiceChips("effort", EFFORTS, form.effort)}</div>`;
 }
+$("#agent-opts").addEventListener("click", (e) => {
+  const c = e.target.closest("[data-v]");
+  if (!c) return;
+  form[c.parentElement.dataset.opt] = c.dataset.v;
+  renderAccountChips();
+});
+
+const AGENT_HINT = { claude: "Uses your Claude CLI login.", codex: "Runs Codex CLI.", gemini: "Runs Antigravity CLI (agy).", shell: "A plain login shell, no agent." };
+
+// desktop: four agent icons; phone: text chips. Both: model and effort chips below
+function renderAccountChips() {
+  const agent = accAgent(form.account);
+  $("#account-chips").innerHTML = desk.on
+    ? Object.entries(AGENT_NAMES).map(([a, label]) =>
+      `<button type="button" class="chip agent-chip" data-acc="${a}" aria-pressed="${a === agent}" aria-label="${label}" title="${label}">${I[a]}</button>`).join("")
+    : [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"], ["shell", "Shell only"]].map(([id, label, meta]) =>
+      `<button type="button" class="chip" data-acc="${id}" aria-pressed="${id === agent}">${esc(label)}${meta ? ` <span class="meta">${esc(meta)}</span>` : ""}</button>`).join("");
+  renderAgentOpts(agent);
+  renderProfiles();
+}
+
+function renderProfiles() {
+  const agent = accAgent(form.account);
+  const claude = agent === "claude";
+  const accounts = claude ? state.accounts || [] : (state.profiles || []).filter((p) => p.agent === agent);
+  const cswap = claude && accounts.length > 0;
+  $("#session-profiles").hidden = !(cswap || PROFILE_AGENTS.includes(agent));
+  $("#account-msg").textContent = cswap ? "Auto uses cswap’s account selection for this folder." : AGENT_HINT[agent];
+  if ($("#session-profiles").hidden) return;
+  const options = claude ? [["auto", "Auto"], ...accounts.map(a => [
+    String(a.number), [a.label || "#" + a.number, a.plan, a.fiveHour == null ? "" : "5h " + Math.round(a.fiveHour) + "%"].filter(Boolean).join(" · "),
+  ])] : [["", "Default"], ...accounts.map((p) => [p.id, p.label])];
+  if (!claude && !options.some(([id]) => id === form.profile)) form.profile = "";
+  $("#profile-chips").innerHTML = options.map(([id, label]) =>
+    `<button type="button" class="chip" data-profile="${esc(id)}" aria-pressed="${(claude ? form.account : form.profile) === id}">${esc(label)}</button>`).join("");
+}
+$("#profile-chips").addEventListener("click", e => {
+  const chip = e.target.closest("[data-profile]");
+  if (!chip) return;
+  if (accAgent(form.account) === "claude") form.account = chip.dataset.profile;
+  else form.profile = chip.dataset.profile;
+  renderProfiles();
+  $("#profile-chips [aria-pressed=true]")?.focus();
+});
 $("#account-chips").addEventListener("click", (e) => {
   const chip = e.target.closest("[data-acc]");
   if (!chip) return;
-  form.account = chip.dataset.acc;
+  const acc = chip.dataset.acc;
+  if (acc !== accAgent(form.account)) form.model = form.effort = form.profile = "";
+  form.account = acc === "claude" ? "auto" : acc;
   renderAccountChips();
 });
 
@@ -354,25 +611,79 @@ function setDir(dir) {
   validateNew();
 }
 
-async function openNewSession() {
+async function openNewSession(dir, account = "auto") {
   form.nameTouched = false;
-  form.account = "auto";
+  form.account = account;
+  form.model = form.effort = form.profile = "";
   form.dir.value = "~";
   form.name.value = "";
   renderAccountChips();
+  if (typeof dir === "string") setDir(dir); // also called as a click handler (dir = the event)
   validateNew();
-  $("#dir-chips").innerHTML = "";
+  browse.hidden = false;
+  $("#browse-hidden").setAttribute("aria-pressed", "false");
+  $("#browse-mk").hidden = true;
+  loadBrowse(form.dir.value);
   openSheet($("#sheet-new"));
-  try {
-    const { dirs } = await api("/api/dirs");
-    $("#dir-chips").innerHTML = dirs.map((d) => `<button type="button" class="chip" data-dir="${esc(d)}">${esc(d)}</button>`).join("");
-  } catch { /* chips are optional */ }
-  if (state.accounts === null) loadAccounts().then(renderAccountChips);
 }
 
+/* folder browser under the folder field: home only (the server refuses the rest) */
+const browse = { path: "~", hidden: false, seq: 0, typing: 0 };
+
+// quiet: keep the current listing when the path can't be opened (typing, chips outside home)
+async function loadBrowse(path, quiet) {
+  const seq = ++browse.seq;
+  try {
+    const d = await api(`/api/browse?path=${encodeURIComponent(path)}&hidden=${browse.hidden ? 1 : 0}`);
+    if (seq !== browse.seq) return;
+    browse.path = d.path;
+    if (!quiet) setDir(d.path); // the folder you browse to is the one the session starts in
+    const parts = d.path.split("/");
+    $("#browse-crumbs").innerHTML = parts.map((p, i) =>
+      `<button type="button" data-path="${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`).join("<span>/</span>");
+    $("#browse-list").innerHTML = (d.dirs.map((n) =>
+      `<button type="button" class="browse-row" data-name="${esc(n)}">${I.folder}<span>${esc(n)}</span>${I.chevronR}</button>`).join("") ||
+      `<div class="browse-note">No subfolders</div>`) +
+      (d.truncated ? `<div class="browse-note">Showing the first ${d.dirs.length} folders.</div>` : "");
+  } catch (err) {
+    if (quiet || seq !== browse.seq) return;
+    $("#browse-list").innerHTML = `<div class="browse-note negative"></div>`;
+    $("#browse-list .browse-note").textContent = err.message;
+  }
+}
+$("#browse-crumbs").addEventListener("click", (e) => { const b = e.target.closest("[data-path]"); if (b) loadBrowse(b.dataset.path); });
+$("#browse-list").addEventListener("click", (e) => { const b = e.target.closest("[data-name]"); if (b) loadBrowse(`${browse.path}/${b.dataset.name}`); });
+$("#browse-hidden").addEventListener("click", (e) => {
+  browse.hidden = !browse.hidden;
+  e.currentTarget.setAttribute("aria-pressed", browse.hidden);
+  loadBrowse(browse.path);
+});
+$("#browse-new").addEventListener("click", () => {
+  $("#browse-mk").hidden = !$("#browse-mk").hidden;
+  if (!$("#browse-mk").hidden) $("#browse-mk-name").focus();
+});
+async function makeFolder() {
+  const input = $("#browse-mk-name");
+  if (!input.value.trim()) return;
+  try {
+    const { path } = await api("/api/browse/mkdir", { method: "POST", body: JSON.stringify({ path: browse.path, name: input.value }) });
+    input.value = "";
+    $("#browse-mk").hidden = true;
+    setDir(path);
+    loadBrowse(path);
+  } catch (err) { toast(err.message, "negative"); }
+}
+$("#browse-mk-ok").addEventListener("click", makeFolder);
+// Enter here makes the folder instead of submitting the form
+$("#browse-mk-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); makeFolder(); } });
+
 $("#btn-new").addEventListener("click", openNewSession);
-$("#dir-chips").addEventListener("click", (e) => { const c = e.target.closest("[data-dir]"); if (c) setDir(c.dataset.dir); });
-form.dir.addEventListener("input", () => { if (!form.nameTouched) form.name.value = uniqueName(baseName(form.dir.value)); validateNew(); });
+form.dir.addEventListener("input", () => {
+  if (!form.nameTouched) form.name.value = uniqueName(baseName(form.dir.value));
+  validateNew();
+  clearTimeout(browse.typing);
+  browse.typing = setTimeout(() => loadBrowse(form.dir.value.trim() || "~", true), 300);
+});
 form.name.addEventListener("input", () => { form.nameTouched = form.name.value.length > 0; validateNew(); });
 $("#form-new").addEventListener("submit", (e) => { e.preventDefault(); if (!$("#btn-create").disabled) createSession(); });
 
@@ -383,11 +694,12 @@ async function createSession() {
   try {
     const { name } = await api("/api/sessions", {
       method: "POST",
-      body: JSON.stringify({ name: form.name.value.trim(), dir: form.dir.value.trim(), account: form.account }),
+      body: JSON.stringify({ name: form.name.value.trim(), dir: form.dir.value.trim(), account: form.account, profile: form.profile, model: form.model, effort: form.effort }),
     });
     closeSheet();
     await loadSessions();
-    openSession(name);
+    // desktop: a new session takes an empty pane, else the pane opened/focused longest ago
+    if (desk.on) placeIn(subTarget(null) || desk.panes[desk.focused], name); else openSession(name);
   } catch (err) {
     toast(err.message, "negative", 4000);
   } finally {
@@ -396,119 +708,678 @@ async function createSession() {
 }
 $("#btn-create").addEventListener("click", createSession);
 
-/* ------------------------------------------------------------ terminal */
-let term = null, fit = null, ws = null, retry = 0, retryTimer = null, wantConnected = false, scrolled = false;
-
+/* ------------------------------------------------------------ session: terminal + chat + composer */
+// Everything that belongs to one open session. The phone UI binds one instance to its fixed
+// DOM below; each desktop pane builds its own.
 const fontsReady = Promise.race([
   Promise.all([document.fonts.load("14px D2Coding"), document.fonts.load("bold 14px D2Coding")]),
   new Promise((r) => setTimeout(r, 2500)),
 ]);
+const DARK_TERM_THEME = {
+  background: "#171719", foreground: "#E1E2E4", cursor: "#3385FF", cursorAccent: "#171719",
+  selectionBackground: "rgba(51,133,255,0.35)",
+  black: "#292A2D", red: "#FF6363", green: "#1ED45A", yellow: "#FFA938",
+  blue: "#3385FF", magenta: "#B98CFF", cyan: "#2BC4E0", white: "#DBDCDF",
+  brightBlack: "#70737C", brightRed: "#FF8C8C", brightGreen: "#49E57D", brightYellow: "#FFC06E",
+  brightBlue: "#69A5FF", brightMagenta: "#D3B5FF", brightCyan: "#72DCF0", brightWhite: "#F7F7F8",
+};
+const LIGHT_TERM_THEME = {
+  background: "#ffffff", foreground: "#171719", cursor: "#1556b0", cursorAccent: "#ffffff",
+  selectionBackground: "rgba(21,86,176,0.20)",
+  black: "#292a2d", red: "#b4232c", green: "#146b35", yellow: "#805000",
+  blue: "#1556b0", magenta: "#7841a8", cyan: "#006675", white: "#393d46",
+  brightBlack: "#555961", brightRed: "#c02c35", brightGreen: "#16773a", brightYellow: "#8b5900",
+  brightBlue: "#1464c8", brightMagenta: "#8544b6", brightCyan: "#007482", brightWhite: "#6b6e76",
+};
+const LIGHT_TERM_CONTRAST = 4.5;
+const lightTheme = () => document.documentElement.dataset.theme === "light";
+const terminalAppearance = () => lightTheme()
+  ? { theme: LIGHT_TERM_THEME, minimumContrastRatio: LIGHT_TERM_CONTRAST }
+  : { theme: DARK_TERM_THEME, minimumContrastRatio: 1 };
 
-function initTerm() {
-  if (term) return;
-  term = new Terminal({
-    fontFamily: '"D2Coding", ui-monospace, "SF Mono", Menlo, monospace',
-    fontSize: state.fontSize,
-    lineHeight: 1.05,
-    cursorBlink: false,
-    scrollback: 0,
-    allowProposedApi: true,
-    macOptionIsMeta: true,
-    theme: {
-      background: "#171719", foreground: "#E1E2E4", cursor: "#3385FF", cursorAccent: "#171719",
-      selectionBackground: "rgba(51,133,255,0.35)",
-      black: "#292A2D", red: "#FF6363", green: "#1ED45A", yellow: "#FFA938",
-      blue: "#3385FF", magenta: "#B98CFF", cyan: "#2BC4E0", white: "#DBDCDF",
-      brightBlack: "#70737C", brightRed: "#FF8C8C", brightGreen: "#49E57D", brightYellow: "#FFC06E",
-      brightBlue: "#69A5FF", brightMagenta: "#D3B5FF", brightCyan: "#72DCF0", brightWhite: "#F7F7F8",
-    },
-  });
-  fit = new FitAddon.FitAddon();
-  term.loadAddon(fit);
-  term.open($("#term"));
-  // On phones, typing goes through the composer (proper IME for Korean etc.).
-  // Tapping the terminal must not pop the soft keyboard; hardware keyboards still work.
-  if (coarse && term.textarea) term.textarea.setAttribute("inputmode", "none");
-  term.onData((d) => { exitScroll(); send({ t: "i", d }); });
-  term.onResize(({ cols, rows }) => send({ t: "r", cols, rows }));
-  new ResizeObserver(() => fitSoon()).observe($("#term-wrap"));
-  initScrollGesture();
-}
+class Sess {
+  /** el: {term, chat, list, foot, compose, status, chips?} (chips = desktop upload chips); a `.subs` row in chat is optional.
+   *  hooks: {input(), chatLoaded(), view(name), ended(name), subs(list), openSub(bubble)} */
+  constructor(el, hooks = {}) {
+    Object.assign(this, {
+      // past: {agent,id,title,cwd} read-only; {agent,id,title,sub:true} = a subagent (live-refreshed, info in subInfo)
+      el, hooks, desktop: !!el.chips, name: null, mode: "term", past: null, subs: [], subInfo: null, subsHTML: "",
+      term: null, fit: null, ws: null, retry: 0, retryTimer: null, want: false, scrolled: false, fitRaf: 0,
+      size: { cols: 120, rows: 40 }, // used until a visible terminal has been fitted
+      chatVersion: "", chatBusy: false, chatTick: 0, openGroups: new Set(), uploads: [],
+    });
+    this.bindCompose();
+    this.bindChat();
+    el.status.addEventListener("click", () => {
+      if (this.scrolled) { this.exitScroll(); return; }
+      if (this.name && !this.ws) { this.retry = 0; this.connect(); }
+    });
+  }
 
-let fitRaf = 0;
-function fitSoon() {
-  if (!term || !$("#view-term").classList.contains("active")) return;
-  cancelAnimationFrame(fitRaf);
-  fitRaf = requestAnimationFrame(() => { try { fit.fit(); } catch { /* hidden */ } });
-}
+  /* terminal + socket */
+  initTerm() {
+    if (this.term) return;
+    const term = this.term = new Terminal({
+      fontFamily: '"D2Coding", ui-monospace, "SF Mono", Menlo, monospace',
+      fontSize: state.fontSize, lineHeight: 1.05, cursorBlink: false, scrollback: 0,
+      allowProposedApi: true, macOptionIsMeta: true, ...terminalAppearance(),
+    });
+    this.fit = new FitAddon.FitAddon();
+    term.loadAddon(this.fit);
+    term.open(this.el.term);
+    // On phones, typing goes through the composer (proper IME for Korean etc.).
+    // Tapping the terminal must not pop the soft keyboard; hardware keyboards still work.
+    if (coarse && term.textarea) term.textarea.setAttribute("inputmode", "none");
+    term.onData((d) => { this.exitScroll(); this.send({ t: "i", d }); });
+    // tmux sizes the window to the latest client: only report sizes of a terminal you can see
+    term.onResize(({ cols, rows }) => {
+      if (!this.visible()) return;
+      this.size = { cols, rows };
+      this.send({ t: "r", cols, rows });
+    });
+    new ResizeObserver(() => this.fitSoon()).observe(this.el.term.parentElement);
+  }
 
-function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
-function sendInput(d) {
-  exitScroll();
-  send({ t: "i", d });
-  if (state.view === "reader") setTimeout(() => loadReader(), 250);
-  if (state.view === "chat") setTimeout(() => loadChat(), 600);
-}
+  visible() { return !!this.term && this.el.term.offsetParent !== null; }
 
-function setStatus(text, dotColor) {
-  const el = $("#term-status");
-  el.classList.toggle("show", !!text);
-  if (text) $("#term-status-text").textContent = text;
-  $(".dot", el).style.background = dotColor || "#ffa938";
-}
+  fitNow() {
+    if (!this.visible()) return;
+    if (this.fixed) { this.term.resize(this.fixed.cols, this.fixed.rows); return; } // a Windows session: its console's size
+    try { this.fit.fit(); } catch { return; /* not laid out yet */ }
+    this.size = { cols: this.term.cols, rows: this.term.rows };
+  }
 
-function connect(name) {
-  clearTimeout(retryTimer);
-  if (ws) { const old = ws; ws = null; old.close(); }
-  wantConnected = true;
-  try { fit.fit(); } catch { /* not laid out yet */ }
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const sock = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(name)}?cols=${term.cols}&rows=${term.rows}`);
-  sock.binaryType = "arraybuffer";
-  ws = sock;
-  setStatus(retry ? "Reconnecting…" : "Connecting…");
-  sock.onopen = () => {
-    if (ws !== sock) return;
-    retry = 0;
-    scrolled = false;
-    setStatus(null);
-    term.reset();
-    send({ t: "r", cols: term.cols, rows: term.rows });
-  };
-  sock.onmessage = (e) => { if (ws === sock) term.write(new Uint8Array(e.data)); };
-  sock.onclose = async (e) => {
-    if (ws !== sock) return;
-    ws = null;
-    if (!wantConnected || state.current !== name) return;
-    if (e.code === 4404 || e.code === 4000) {
-      await loadSessions();
-      if (!state.sessions.some((s) => s.name === name)) {
-        toast(`Session “${name}” has ended`, "cautionary");
-        goHome();
+  fitSoon() {
+    cancelAnimationFrame(this.fitRaf);
+    this.fitRaf = requestAnimationFrame(() => this.fitNow());
+  }
+
+  send(msg) { if (this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg)); }
+
+  sendInput(d) {
+    this.exitScroll();
+    this.send({ t: "i", d });
+    this.hooks.input?.();
+    if (this.mode === "chat") setTimeout(() => this.loadChat(), 600);
+  }
+
+  setStatus(text, dotColor) {
+    const el = this.el.status;
+    el.classList.toggle("show", !!text);
+    if (text) el.lastElementChild.textContent = text;
+    el.firstElementChild.style.background = dotColor || "#ffa938";
+  }
+
+  connect() {
+    const name = this.name;
+    clearTimeout(this.retryTimer);
+    if (this.ws) { const old = this.ws; this.ws = null; old.close(); }
+    this.want = true;
+    this.fitNow();
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const sock = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(name)}?cols=${this.size.cols}&rows=${this.size.rows}`);
+    sock.binaryType = "arraybuffer";
+    this.ws = sock;
+    this.fixed = null;
+    this.setStatus(this.retry ? "Reconnecting…" : "Connecting…");
+    sock.onopen = () => {
+      if (this.ws !== sock) return;
+      this.retry = 0;
+      this.scrolled = false;
+      this.setStatus(null);
+      if (this.term) this.term.reset();
+      if (this.visible()) this.send({ t: "r", cols: this.term.cols, rows: this.term.rows });
+    };
+    sock.onmessage = (e) => {
+      if (this.ws !== sock || !this.term) return;
+      if (typeof e.data !== "string") { this.term.write(new Uint8Array(e.data)); return; }
+      const m = JSON.parse(e.data); // {"t":"size"}: a Windows session, sized by the console it runs in there
+      if (m.t === "size") { this.fixed = { cols: m.cols, rows: m.rows }; this.fitNow(); }
+    };
+    sock.onclose = async (e) => {
+      if (this.ws !== sock) return;
+      this.ws = null;
+      if (!this.want || this.name !== name) return;
+      if (e.code === 4404 || e.code === 4000) {
+        await loadSessions();
+        if (this.name !== name) return;
+        if (!state.sessions.some((s) => s.name === name)) { this.want = false; this.hooks.ended?.(name); return; }
+      }
+      const delay = Math.min(1000 * 2 ** this.retry, 10000);
+      this.retry++;
+      this.setStatus(`Disconnected · ${coarse ? "tap" : "click"} to retry`, "#ff6363");
+      this.retryTimer = setTimeout(() => this.name === name && this.connect(), delay);
+    };
+  }
+
+  disconnect() {
+    this.want = false;
+    clearTimeout(this.retryTimer);
+    if (this.ws) { const old = this.ws; this.ws = null; old.close(); }
+    this.setStatus(null);
+  }
+
+  exitScroll() {
+    if (!this.scrolled) return;
+    this.scrolled = false;
+    this.send({ t: "s", n: 0 });
+    if (this.el.status.lastElementChild.textContent.startsWith("Viewing")) this.setStatus(null);
+  }
+
+  /* composer */
+  bindCompose() {
+    const c = this.el.compose;
+    c.addEventListener("input", () => { this.grow(); this.saveDraft(); });
+    c.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "Enter" && !e.shiftKey && !coarse) { e.preventDefault(); this.sendCompose(true); }
+      else if (e.key === "Escape" && this.desktop) {
+        e.preventDefault();
+        if (c.value || this.uploads.length) c.blur(); else this.sendInput("\x1b");
+      }
+    });
+    c.addEventListener("paste", (e) => {
+      const files = [...(e.clipboardData?.files || [])];
+      if (files.length) { e.preventDefault(); this.uploadFiles(files); }
+    });
+    if (this.el.chips) this.el.chips.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-rm]");
+      if (!b) return;
+      const [u] = this.uploads.splice(+b.dataset.rm, 1);
+      if (u && u.url) URL.revokeObjectURL(u.url);
+      this.renderUploads();
+      c.focus();
+    });
+  }
+
+  grow() {
+    const c = this.el.compose;
+    c.style.height = "auto";
+    c.style.height = `${Math.min(c.scrollHeight, 132)}px`;
+  }
+
+  saveDraft() { if (this.name) localStorage.setItem(`draft:${this.name}`, this.el.compose.value); }
+
+  loadDraft() {
+    this.el.compose.value = (this.name && localStorage.getItem(`draft:${this.name}`)) || "";
+    this.grow();
+  }
+
+  sendCompose(withEnter) {
+    const c = this.el.compose;
+    let text = c.value;
+    if (this.uploads.length) {
+      // same text the phone ends up with: each uploaded path typed into the message
+      text += (text && !/\s$/.test(text) ? " " : "") + this.uploads.map((u) => u.path + " ").join("");
+      this.clearUploads();
+    }
+    if (text) {
+      // bracketed paste: newlines stay in the prompt, image paths become attachments
+      this.sendInput(`\x1b[200~${text}\x1b[201~`);
+      c.value = "";
+      this.grow();
+      if (this.name) localStorage.removeItem(`draft:${this.name}`);
+    }
+    if (withEnter) setTimeout(() => this.sendInput("\r"), text ? 80 : 0);
+    buzz();
+  }
+
+  insertAtCursor(text) {
+    const c = this.el.compose;
+    const start = c.selectionStart ?? c.value.length;
+    const end = c.selectionEnd ?? c.value.length;
+    const before = c.value.slice(0, start);
+    const pad = before && !/\s$/.test(before) ? " " : "";
+    c.value = before + pad + text + c.value.slice(end);
+    const pos = (before + pad + text).length;
+    c.setSelectionRange(pos, pos);
+    this.grow();
+    this.saveDraft();
+  }
+
+  async uploadFiles(files) {
+    const list = [...files];
+    for (const [i, raw] of list.entries()) {
+      toast(list.length > 1 ? `Uploading ${i + 1} of ${list.length}…` : "Uploading…", "normal", 60000);
+      try {
+        const file = await shrinkImage(raw);
+        const fd = new FormData();
+        fd.append("file", file, file.name || "pasted.png");
+        const { path } = await api("/api/upload", { method: "POST", body: fd });
+        if (this.desktop) this.addUpload(path, file); else this.insertAtCursor(path + " ");
+      } catch (err) {
+        toast(err.message, "negative", 4000);
         return;
       }
     }
-    const delay = Math.min(1000 * 2 ** retry, 10000);
-    retry++;
-    setStatus("Disconnected · tap to retry", "#ff6363");
-    retryTimer = setTimeout(() => state.current === name && connect(name), delay);
-  };
+    toast(list.length > 1 ? `${list.length} files attached` : this.desktop ? "Attached" : "Attached · path added to your message", "positive");
+  }
+
+  addUpload(path, file) {
+    this.uploads.push({ path, name: path.split("/").pop(), url: /^image\//.test(file.type) ? URL.createObjectURL(file) : "" });
+    this.renderUploads();
+  }
+
+  clearUploads() {
+    this.uploads.forEach((u) => u.url && URL.revokeObjectURL(u.url));
+    this.uploads = [];
+    this.renderUploads();
+  }
+
+  renderUploads() {
+    const box = this.el.chips;
+    if (!box) return;
+    box.hidden = !this.uploads.length;
+    box.innerHTML = this.uploads.map((u, i) => `<span class="up-chip" title="${esc(u.path)}">${u.url ? `<img src="${u.url}" alt="">` : I.file}<span>${esc(u.name)}</span><button type="button" class="icon-btn" data-rm="${i}" aria-label="Remove ${esc(u.name)}">${I.close}</button></span>`).join("");
+  }
+
+  /* chat */
+  sendOther(row) {
+    const text = row.querySelector("input").value.trim();
+    if (!text) return;
+    const steps = [...JSON.parse(row.dataset.keys), `\x1b[200~${text}\x1b[201~`, "\r"];
+    steps.forEach((k, i) => setTimeout(() => this.sendInput(k), i * 160));
+    setTimeout(() => this.loadChat(true), steps.length * 160 + 350);
+    buzz();
+  }
+
+  bindChat() {
+    this.el.foot.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      buzz();
+      if (b.dataset.view) this.hooks.view?.(b.dataset.view);
+      else if (b.dataset.send) this.sendInput(b.dataset.send);
+      else if (b.dataset.keys) {
+        // arrow steps are spaced like the key bar's sendKeys; then re-read the prompt from the screen
+        const steps = JSON.parse(b.dataset.keys);
+        steps.forEach((k, i) => setTimeout(() => this.sendInput(k), i * 160));
+        setTimeout(() => this.loadChat(true), steps.length * 160 + 350);
+      } else if (b.dataset.otherSend) this.sendOther(b.closest(".other-row"));
+    });
+    // "Type something else": typed in the card; Enter or Send moves to that row, pastes the text, presses Enter
+    this.el.foot.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing && e.target.matches(".other-in")) { e.preventDefault(); this.sendOther(e.target.closest(".other-row")); }
+    });
+    // subagent bubbles: click opens (desktop: a pane, phone: a read-only overlay); desktop drags one onto a pane
+    const subs = this.el.subs = $(".subs", this.el.chat);
+    if (subs) {
+      subs.addEventListener("click", (e) => { const b = e.target.closest("[data-sub]"); if (b) this.hooks.openSub?.(this.subs[+b.dataset.sub]); });
+      subs.addEventListener("dragstart", (e) => {
+        const b = e.target.closest?.("[data-sub]");
+        if (!b) return;
+        e.dataTransfer.setData(SUB_MIME, JSON.stringify(this.subs[+b.dataset.sub]));
+        e.dataTransfer.effectAllowed = "copy";
+      });
+    }
+    this.el.chat.addEventListener("toggle", (e) => {
+      const d = e.target;
+      if (d.dataset && d.dataset.key) d.open ? this.openGroups.add(d.dataset.key) : this.openGroups.delete(d.dataset.key);
+    }, true);
+  }
+
+  resetChat() {
+    this.el.list.innerHTML = "";
+    this.el.foot.innerHTML = "";
+    this.openGroups.clear();
+    this.chatVersion = "";
+    this.subInfo = null;
+    this.renderSubs([]);
+  }
+
+  renderSubs(list) {
+    this.subs = list;
+    if (!this.el.subs) return;
+    const html = list.map((b, i) => `<button type="button" class="sub-b${b.running ? " on" : ""}" data-sub="${i}" draggable="${this.desktop}" title="${esc(b.title)}">
+      <span class="t">${agentIcon(b.agent)} ${esc(b.title)}</span><span class="m">${b.running ? "<i></i>Running" : "Done"}${subModel(b) ? ` · ${esc(subModel(b))}` : ""}</span></button>`).join("");
+    if (html === this.subsHTML) return;
+    this.subsHTML = html;
+    this.el.subs.innerHTML = html;
+    this.el.subs.hidden = !list.length;
+  }
+
+  renderChat(messages) {
+    const html = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      if (m.kind === "tool") {
+        const group = [m];
+        while (i + 1 < messages.length && messages[i + 1].kind === "tool") group.push(messages[++i]);
+        const key = `${m.ts}|${m.name}`;
+        if (group.length <= 2) { html.push(`<div class="tools">${group.map(toolRow).join("")}</div>`); continue; }
+        const errs = group.filter((t) => t.error).length;
+        const last = group[group.length - 1];
+        html.push(`<details class="tools" data-key="${esc(key)}"${this.openGroups.has(key) ? " open" : ""}><summary>${group.length} tool calls${errs ? ` · ${errs} failed` : ""} · <b>${esc(last.name)}</b> ${esc(last.text)}</summary>${group.map(toolRow).join("")}</details>`);
+      } else if (m.kind === "user") {
+        const img = m.images ? `<span class="img">📷 ${m.images > 1 ? `${m.images} images` : "image"}</span>${m.text ? "\n" : ""}` : "";
+        html.push(`<div class="bubble me">${img}${esc(m.text)}</div>`);
+        if (m.fb) html.push(fbHTML(m.fb, `fb|${m.ts}|${i}`, this.openGroups));
+      } else if (m.kind === "assistant") {
+        html.push(`<div class="bubble ai md">${md(m.text)}</div>`);
+      } else if (m.kind === "note") {
+        html.push(`<div class="note">${esc(m.text)}</div>`);
+      }
+    }
+    this.el.list.innerHTML = html.join("") ||
+      `<div class="empty"><div class="t-headline2">No messages yet</div><div class="t-body2">Send Claude a message below.</div></div>`;
+  }
+
+  renderFoot(status, ch) {
+    const st = status && status.state;
+    let html = "";
+    if (ch && ch.options && ch.options.length) html = choicesHTML(ch);
+    else if (st === "running") html = `<div class="typing"><i></i><i></i><i></i><span>Working…</span></div>`;
+    else if (st === "waiting") {
+      html = `<div class="approval"><div class="t-label1">Needs approval</div><p>${esc(status.message || "Claude is waiting for your permission.")}</p>
+        <div class="row">${[["1", "1"], ["2", "2"], ["3", "3"], ["Esc · No", "\x1b"]].map(([l, k]) => `<button class="key" data-send="${esc(k)}">${esc(l)}</button>`).join("")}
+        <button class="key" data-view="reader">See options</button></div></div>`;
+    }
+    if (this.el.foot.innerHTML !== html) this.el.foot.innerHTML = html;
+  }
+
+  async loadChat(force) {
+    const name = this.name, past = this.past, chat = this.el.chat;
+    if (!(name || past) || this.mode !== "chat" || this.chatBusy) return;
+    const sel = getSelection();
+    if (!force && sel && !sel.isCollapsed && chat.contains(sel.anchorNode)) return;
+    // unchanged transcripts are cheap, but there's no need to ask every second while idle
+    if (!force && ++this.chatTick % 2 && !this.subInfo?.running && !(state.sessions.find((s) => s.name === name)?.status?.state === "running")) return;
+    const coach = chatCoach(past);
+    this.chatBusy = true;
+    try {
+      const url = past
+        ? `/api/${past.sub ? "subagents" : "history"}/${past.agent}/${encodeURIComponent(past.id)}/chat`
+        : `/api/sessions/${encodeURIComponent(name)}/chat`;
+      const query = past ? conversationScope(past) : new URLSearchParams();
+      query.set("since", force ? "" : this.chatVersion);
+      if (coach !== null) {
+        query.set("fb", "1");
+        query.set("coach", coach);
+      }
+      const data = await api(`${url}?${query}`);
+      if (name !== this.name || past !== this.past || this.mode !== "chat" || coach !== chatCoach(past)) return;
+      const stick = force || atBottom(chat);
+      this.renderFoot(data.status, data.choices);
+      if (past?.sub) this.subInfo = data.sub || this.subInfo;
+      else if (!past) { this.renderSubs(data.subagents || []); this.hooks.subs?.(data.subagents || []); }
+      if (!data.same) {
+        this.chatVersion = data.version;
+        if (!data.transcript) {
+          const agent = past?.agent || state.sessions.find((s) => s.name === name)?.agent;
+          const who = { claude: "Claude", codex: "Codex", gemini: "Gemini" }[agent];
+          const other = `Try the ${this.desktop ? "Terminal" : "Reader"} view.`;
+          const [head, body] = who ? ["No messages yet", `Start chatting with ${who} below; the conversation shows up here once ${who} writes it. ${other}`]
+            : agent === "shell" ? ["Shell session", `A plain shell has no chat. ${other}`]
+            : ["No conversation here", `This session isn't running Claude, Codex or Gemini, or it hasn't written a transcript yet. ${other}`];
+          this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">${head}</div><div class="t-body2">${esc(body)}</div></div>`;
+        } else this.renderChat(data.messages);
+      }
+      if (stick) chat.scrollTop = chat.scrollHeight;
+      this.hooks.chatLoaded?.();
+    } catch (err) {
+      // the status pill covers live sessions; a past one has nothing else to show the error
+      if (past && past === this.past && coach === chatCoach(past)) this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">Can't open this conversation</div><div class="t-body2">${esc(err.message)}</div></div>`;
+    }
+    finally {
+      this.chatBusy = false;
+      if (name === this.name && past === this.past && coach !== chatCoach(past)) this.loadChat(true);
+    }
+  }
 }
 
-function disconnect() {
-  wantConnected = false;
-  clearTimeout(retryTimer);
-  if (ws) { const old = ws; ws = null; old.close(); }
+/* A numbered choice prompt on the session's screen (server: screen_choices) as buttons with the full option text.
+   Verified on Claude Code 2.1.352: a number key picks a single choice (or toggles a multi-select row) wherever the
+   cursor is; Submit/Next and a "Type something" row are reached with ↓/↑ from the cursor. */
+function choicesHTML(ch) {
+  const move = (to) => Array(Math.abs(to - ch.cursor)).fill(to > ch.cursor ? "\x1b[B" : "\x1b[A");
+  const btn = (label, keys, cls = "", extra = "") =>
+    `<button class="key${cls}" data-keys="${esc(JSON.stringify(keys))}"${extra}>${esc(label)}</button>`;
+  const opts = ch.options.map((o, i) => o.other
+    ? `<div class="other-row" data-keys="${esc(JSON.stringify(move(i)))}"><input class="other-in" placeholder="${esc(`${o.n}. ${o.label}…`)}" aria-label="${esc(o.label)}" enterkeyhint="send"><button class="key accent" data-other-send="1">Send</button></div>`
+    : o.keys ? btn(o.label, o.keys, " opt") // an unnumbered list: arrows from the cursor, then Enter
+    : btn(`${o.n}. ${"checked" in o ? (o.checked ? "☑ " : "☐ ") : ""}${o.label}`, [String(o.n)], o.checked ? " opt on" : " opt", ` aria-pressed="${!!o.checked}"`));
+  const submit = ch.multi && ch.submit ? btn(ch.submit, [...move(ch.options.length), "\r"], " accent") : "";
+  return `<div class="approval"><div class="t-label1">${ch.multi ? "Choose any" : "Choose one"}</div><p>${esc(ch.title || "")}</p>
+    <div class="opts">${opts.join("")}</div>
+    <div class="row">${submit}<button class="key" data-send="\x1b">Esc · Cancel</button><button class="key" data-view="reader">See options</button></div></div>`;
 }
 
-$("#term-status").addEventListener("click", () => {
-  if (scrolled) { exitScroll(); return; }
-  if (state.current && !ws) { retry = 0; connect(state.current); }
+/* ------------------------------------------------------------ Language Coach */
+const COACH_KEY = "languageCoachId";
+const coachId = () => localStorage.getItem(COACH_KEY) || "";
+const fbOn = () => localStorage.getItem("englishFb") === "1";
+const coachState = () => fbOn() ? "On" : "Off";
+const chatCoach = (past) => fbOn() && !past?.sub ? coachId() : null;
+const coachDialog = $("#coach-dialog");
+const coachForm = $("#coach-form");
+const coachFields = $("#coach-fields");
+const coachStatus = $("#coach-status");
+const coachSubmit = $("#coach-submit");
+const coachDisable = $("#coach-disable");
+const coachProvider = $("#coach-provider");
+const coachModel = $("#coach-model");
+const coachLanguage = $("#coach-language");
+const coachDetail = $("#coach-detail");
+const coachTranslate = $("#coach-translate");
+const coachSaveErrors = $("#coach-save-errors");
+const coachDirectory = $("#coach-directory");
+const coachOptions = [...coachProvider.options].map((option) => ({ option, name: option.textContent }));
+const COACH_MODEL_DEFAULTS = { claude: "haiku", codex: "Codex CLI default", gemini: "gemini-3.8-flash" };
+const COACH_DIRECTORY_DEFAULT = "~/EnglishStudy";
+let coachRequest;
+let coachModels;
+let previousCoachProvider;
+let savedCoachDirectory;
+
+function coachMenuItem() {
+  return { icon: I.text, label: `Language Coach · ${coachState()}`, desc: "English feedback settings", dialog: true, onClick: openCoach };
+}
+
+function renderCoachState() {
+  $("#desk-coach-status").textContent = coachState();
+  $("#setup-coach-status").textContent = coachState();
+  coachSubmit.textContent = fbOn() ? "Save settings" : "Turn on";
+  coachDisable.hidden = !fbOn();
+}
+
+function updateCoachChats() {
+  renderCoachState();
+  const chats = desk.on ? desk.panes.slice(0, desk.preset).map((pane) => pane.s) : [M, SUBV];
+  for (const s of chats) if (s.mode === "chat" && !s.past?.sub) s.loadChat(true);
+}
+
+function setFb(on) {
+  localStorage.setItem("englishFb", on ? "1" : "0");
+  updateCoachChats();
+}
+
+function setCoachStatus(message, warning = false) {
+  coachStatus.textContent = message;
+  coachStatus.classList.toggle("coach-warning", warning);
+}
+
+function updateCoachFields() {
+  const modelDefault = COACH_MODEL_DEFAULTS[coachProvider.value];
+  coachModel.placeholder = modelDefault;
+  $("#coach-model-default").textContent = `Default model · ${modelDefault}`;
+  $("#coach-folder").hidden = !coachSaveErrors.checked;
+  coachSubmit.disabled = coachFields.disabled || coachProvider.selectedOptions[0].disabled;
+}
+
+async function openCoach() {
+  if (coachDialog.open) return;
+  coachRequest?.abort();
+  coachRequest = new AbortController();
+  const { signal } = coachRequest;
+  const id = coachId();
+  const getSettings = (coach) => api(`/api/coach?${new URLSearchParams({ coach })}`, { signal });
+  renderCoachState();
+  coachFields.disabled = true;
+  coachFields.hidden = true;
+  coachSubmit.disabled = true;
+  setCoachStatus("Loading coach settings…");
+  coachDialog.showModal();
+  $(".coach-body").scrollTop = 0;
+  try {
+    let recovered = false;
+    let result;
+    try {
+      result = await getSettings(id);
+    } catch (err) {
+      if (!id || err.status !== 404) throw err;
+      result = await getSettings("");
+      recovered = true;
+    }
+    if (signal.aborted) return;
+    const { settings, providers } = result;
+    for (const { option, name } of coachOptions) {
+      option.disabled = !providers[option.value];
+      option.textContent = `${name}${option.disabled ? " (unavailable)" : ""}`;
+    }
+    const available = coachOptions.find(({ option }) => !option.disabled);
+    coachModels = { [settings.provider]: settings.model };
+    coachProvider.value = (!id && !fbOn() && !providers[settings.provider] && available)
+      ? available.option.value : settings.provider;
+    previousCoachProvider = coachProvider.value;
+    coachModel.value = coachModels[coachProvider.value] || "";
+    coachLanguage.value = settings.language;
+    coachDetail.value = settings.detail;
+    coachTranslate.checked = settings.translate;
+    coachSaveErrors.checked = settings.save;
+    savedCoachDirectory = settings.directory || COACH_DIRECTORY_DEFAULT;
+    coachDirectory.value = savedCoachDirectory;
+    coachFields.disabled = false;
+    coachFields.hidden = false;
+    $("#coach-provider-help").textContent = providers.gemini ? "" : "Gemini requires GEMINI_API_KEY on the Domus host.";
+    if (!available) setCoachStatus("No coach providers are available on the Domus host.", true);
+    else if (recovered) setCoachStatus("Your saved settings are unavailable. Save a new configuration to resume feedback.", true);
+    else if (!providers[coachProvider.value]) setCoachStatus("Your saved provider is unavailable. Choose an available provider to update your settings.", true);
+    else setCoachStatus("");
+    updateCoachFields();
+  } catch (err) {
+    if (!signal.aborted) setCoachStatus(`Couldn’t load coach settings. ${err.message}`, true);
+  }
+}
+
+setIcon("#coach-close", I.close);
+for (const button of [$("#desk-fb"), $("#setup-coach")]) {
+  button.insertAdjacentHTML("beforeend", I.chevronR);
+  button.addEventListener("click", openCoach);
+}
+for (const button of [$("#coach-close"), $("#coach-cancel")]) button.addEventListener("click", () => coachDialog.close());
+coachDialog.addEventListener("close", () => {
+  if (!coachDialog.open) coachRequest?.abort();
 });
+coachDisable.addEventListener("click", () => {
+  setFb(false);
+  coachDialog.close();
+});
+coachProvider.addEventListener("change", () => {
+  coachModels[previousCoachProvider] = coachModel.value;
+  previousCoachProvider = coachProvider.value;
+  coachModel.value = coachModels[coachProvider.value] || "";
+  updateCoachFields();
+});
+coachSaveErrors.addEventListener("change", updateCoachFields);
+coachForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (coachSubmit.disabled) return;
+  const { signal } = coachRequest;
+  const settings = {
+    provider: coachProvider.value,
+    model: coachModel.value.trim(),
+    language: coachLanguage.value.trim(),
+    detail: coachDetail.value,
+    translate: coachTranslate.checked,
+    save: coachSaveErrors.checked,
+    directory: coachSaveErrors.checked ? coachDirectory.value.trim() || COACH_DIRECTORY_DEFAULT : savedCoachDirectory,
+  };
+  coachFields.disabled = true;
+  coachSubmit.disabled = true;
+  setCoachStatus("Saving coach settings…");
+  try {
+    const { id } = await api("/api/coach", { method: "POST", body: JSON.stringify(settings), signal });
+    if (signal.aborted || !coachDialog.open) return;
+    localStorage.setItem(COACH_KEY, id);
+    setFb(true);
+    coachDialog.close();
+  } catch (err) {
+    if (!signal.aborted) setCoachStatus(`Couldn’t save coach settings. ${err.message}`, true);
+  } finally {
+    if (!signal.aborted && coachDialog.open) {
+      coachFields.disabled = false;
+      updateCoachFields();
+    }
+  }
+});
+window.addEventListener("storage", (e) => {
+  if ([null, COACH_KEY, "englishFb"].includes(e.key)) updateCoachChats();
+});
+
+function fbHTML(fb, key, open) {
+  if (fb.pending) return `<div class="fb">Checking English…</div>`;
+  if (fb.error) return `<div class="fb">Feedback unavailable</div>`;
+  const line = fb.translated ? "🌐 " + esc(fb.summary) : fb.ok ? "Looks good ✓" : "✎ " + esc(fb.summary);
+  const warning = fb.reportError ? '<div class="fb fb-warning">Couldn’t save this correction to your study folder.</div>' : "";
+  if (!fb.details) return `<div class="fb">${line}</div>${warning}`;
+  return `<details class="fb" data-key="${esc(key)}"${open.has(key) ? " open" : ""}><summary>${line} <span class="fb-more">Details</span></summary><div class="md">${md(fb.details)}</div></details>${warning}`;
+}
+
+function toolRow(t) {
+  return `<div class="tool${t.error ? " err" : ""}"><b>${esc(t.name)}</b> ${esc(t.text)}</div>`;
+}
+
+const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+
+/* ------------------------------------------------------------ terminal (phone) */
+const M = new Sess(
+  { term: $("#term"), chat: $("#chat"), list: $("#chat-list"), foot: $("#chat-foot"), compose: $("#compose"), status: $("#term-status") },
+  {
+    input: () => { if (state.view === "reader") setTimeout(() => loadReader(), 250); },
+    chatLoaded: () => { $("#reader-bottom").hidden = atBottom(M.el.chat); },
+    view: (v) => setView(v),
+    ended: (name) => { toast(`Session “${name}” has ended`, "cautionary"); goHome(); },
+    openSub: (b) => openSubView(b),
+  },
+);
+const compose = M.el.compose;
+
+/* phone: a subagent's chat (over the terminal view, refreshes while it runs) or a past conversation (over home), read-only */
+const SUBV = new Sess(
+  { term: document.createElement("div"), chat: $("#sub-chat"), list: $("#sub-chat .chat-list"), foot: $("#sub-chat .chat-foot"),
+    compose: document.createElement("textarea"), status: document.createElement("button") },
+  { chatLoaded: () => renderSubHead() },
+);
+SUBV.mode = "chat";
+const subPast = (b) => ({ agent: b.agent, id: b.id, title: b.title, cwd: "", sub: true, host: b.host, profile: b.profile, profileLabel: b.profileLabel });
+function renderSubHead() {
+  const b = SUBV.subInfo || {}, p = SUBV.past, sub = !p || p.sub;
+  $("#btn-sub-continue").hidden = sub || !!p.host; // Windows: resume there with `wm claude --resume <id>`
+  $("#sub-title").textContent = sub ? b.title || "Subagent" : p.title || "Past conversation";
+  $("#sub-profile").innerHTML = profileBadge(p);
+  $("#sub-meta").textContent = sub ? [b.running ? "Running" : "Done", subModel(b), "read-only"].filter(Boolean).join(" · ")
+    : [AGENT_NAMES[p.agent], "Past conversation", "read-only"].filter(Boolean).join(" · ");
+}
+// b: a subagent bubble; past: a past conversation {agent,id,title,cwd} instead
+function openSubView(b, past = subPast(b)) {
+  SUBV.resetChat();
+  SUBV.past = past;
+  SUBV.subInfo = past.sub ? b : null;
+  renderSubHead();
+  $("#sub-chat").style.fontSize = `${Math.max(13, state.fontSize + 3)}px`;
+  $("#sub-view").hidden = false;
+  SUBV.loadChat(true);
+}
+function closeSubView() { SUBV.past = null; SUBV.resetChat(); $("#sub-view").hidden = true; }
+setIcon("#btn-sub-close", I.back);
+$("#btn-sub-close").addEventListener("click", closeSubView);
+$("#btn-sub-continue").addEventListener("click", (e) => continuePast(SUBV, e.currentTarget, openSession));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#sub-view").hidden && !openSheetEl && !$("dialog[open]")) closeSubView(); });
+const sendInput = (d) => M.sendInput(d);
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
-  if (state.current && wantConnected && (!ws || ws.readyState > WebSocket.OPEN)) { retry = 0; connect(state.current); }
+  for (const s of openSessions()) if (s.want && (!s.ws || s.ws.readyState > WebSocket.OPEN)) { s.retry = 0; s.connect(); }
   if (!state.current) { loadSessions(); }
 });
 
@@ -516,7 +1387,7 @@ document.addEventListener("visibilitychange", () => {
 function initScrollGesture() {
   const wrap = $("#term-wrap");
   let y = null, acc = 0, pending = 0, timer = null;
-  const flush = () => { timer = null; if (pending) send({ t: "s", n: pending }); pending = 0; };
+  const flush = () => { timer = null; if (pending) M.send({ t: "s", n: pending }); pending = 0; };
   wrap.addEventListener("touchstart", (e) => { y = null; if (state.view === "term" && e.touches.length === 1) { y = e.touches[0].clientY; acc = 0; } }, { passive: true });
   wrap.addEventListener("touchmove", (e) => {
     if (y === null || e.touches.length !== 1) return;
@@ -528,19 +1399,12 @@ function initScrollGesture() {
     if (n) {
       acc -= n * lineH;
       pending += n;
-      if (n > 0 && !scrolled) { scrolled = true; setStatus("Viewing history · tap to return", "#3385ff"); }
+      if (n > 0 && !M.scrolled) { M.scrolled = true; M.setStatus("Viewing history · tap to return", "#3385ff"); }
       if (!timer) timer = setTimeout(flush, 50);
     }
     e.preventDefault();
   }, { passive: false });
   wrap.addEventListener("touchend", () => { y = null; });
-}
-
-function exitScroll() {
-  if (!scrolled) return;
-  scrolled = false;
-  send({ t: "s", n: 0 });
-  if ($("#term-status-text").textContent.startsWith("Viewing")) setStatus(null);
 }
 
 /* key bar */
@@ -565,32 +1429,6 @@ $("#keybar").addEventListener("click", (e) => {
 });
 
 /* composer */
-const compose = $("#compose");
-function growCompose() {
-  compose.style.height = "auto";
-  compose.style.height = `${Math.min(compose.scrollHeight, 132)}px`;
-}
-compose.addEventListener("input", () => {
-  growCompose();
-  if (state.current) localStorage.setItem(`draft:${state.current}`, compose.value);
-});
-compose.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !coarse) { e.preventDefault(); sendCompose(true); }
-});
-
-function sendCompose(withEnter) {
-  const text = compose.value;
-  if (text) {
-    // bracketed paste: newlines stay in the prompt, image paths become attachments
-    sendInput(`\x1b[200~${text}\x1b[201~`);
-    compose.value = "";
-    growCompose();
-    if (state.current) localStorage.removeItem(`draft:${state.current}`);
-  }
-  if (withEnter) setTimeout(() => sendInput("\r"), text ? 80 : 0);
-  buzz();
-}
-
 // tap = send with Enter, hold = insert without Enter
 (() => {
   const btn = $("#btn-send");
@@ -599,27 +1437,15 @@ function sendCompose(withEnter) {
     held = false;
     holdTimer = setTimeout(() => {
       held = true;
-      if (compose.value) { sendCompose(false); toast("Inserted without sending"); }
+      if (compose.value) { M.sendCompose(false); toast("Inserted without sending"); }
     }, 500);
   });
   const cancel = () => clearTimeout(holdTimer);
   btn.addEventListener("pointerup", cancel);
   btn.addEventListener("pointerleave", cancel);
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
-  btn.addEventListener("click", () => { if (!held) sendCompose(true); held = false; });
+  btn.addEventListener("click", () => { if (!held) M.sendCompose(true); held = false; });
 })();
-
-function insertAtCursor(text) {
-  const start = compose.selectionStart ?? compose.value.length;
-  const end = compose.selectionEnd ?? compose.value.length;
-  const before = compose.value.slice(0, start);
-  const pad = before && !/\s$/.test(before) ? " " : "";
-  compose.value = before + pad + text + compose.value.slice(end);
-  const pos = (before + pad + text).length;
-  compose.setSelectionRange(pos, pos);
-  growCompose();
-  if (state.current) localStorage.setItem(`draft:${state.current}`, compose.value);
-}
 
 /* attachments */
 async function shrinkImage(file) {
@@ -639,36 +1465,14 @@ async function shrinkImage(file) {
   } catch { return file; }
 }
 
-async function uploadFiles(files) {
-  const list = [...files];
-  for (const [i, raw] of list.entries()) {
-    toast(list.length > 1 ? `Uploading ${i + 1} of ${list.length}…` : "Uploading…", "normal", 60000);
-    try {
-      const file = await shrinkImage(raw);
-      const fd = new FormData();
-      fd.append("file", file, file.name || "pasted.png");
-      const { path } = await api("/api/upload", { method: "POST", body: fd });
-      insertAtCursor(path + " ");
-    } catch (err) {
-      toast(err.message, "negative", 4000);
-      return;
-    }
-  }
-  toast(list.length > 1 ? `${list.length} files attached` : "Attached · path added to your message", "positive");
-}
-
 $("#btn-attach").addEventListener("click", () => $("#file-input").click());
-$("#file-input").addEventListener("change", (e) => { if (e.target.files.length) uploadFiles(e.target.files); e.target.value = ""; });
-compose.addEventListener("paste", (e) => {
-  const files = [...(e.clipboardData?.files || [])];
-  if (files.length) { e.preventDefault(); uploadFiles(files); }
-});
+$("#file-input").addEventListener("change", (e) => { if (e.target.files.length) M.uploadFiles(e.target.files); e.target.value = ""; });
 
 /* font size */
 function setFont(size) {
   state.fontSize = Math.min(20, Math.max(9, size));
   localStorage.setItem("fontSize", state.fontSize);
-  if (term) { term.options.fontSize = state.fontSize; fitSoon(); }
+  if (M.term) { M.term.options.fontSize = state.fontSize; M.fitSoon(); }
   $("#reader").style.fontSize = `${state.fontSize}px`;
   $("#chat").style.fontSize = `${Math.max(13, state.fontSize + 3)}px`;
 }
@@ -677,7 +1481,7 @@ $("#btn-font-up").addEventListener("click", () => setFont(state.fontSize + 1));
 
 /* terminal "more" menu */
 function screenText() {
-  const buf = term.buffer.active;
+  const buf = M.term.buffer.active;
   const lines = [];
   for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
@@ -709,6 +1513,8 @@ $("#btn-term-more").addEventListener("click", () => {
           });
         },
       },
+      coachMenuItem(),
+      { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
     ],
   });
@@ -718,25 +1524,57 @@ function updateTermSubtitle() {
   if (!state.current) return;
   const s = state.sessions.find((x) => x.name === state.current);
   $("#term-sub").textContent = s ? `${s.path} · ${s.command}` : "";
+  $("#term-profile").innerHTML = profileBadge(s);
 }
 
 /* ------------------------------------------------------------ reader view */
 // tmux capture-pane text (with SGR colors) rendered as HTML. The terminal stays connected
 // underneath so the pane keeps the phone's width and input still goes through the websocket.
-const PAL = ["#292A2D", "#FF6363", "#1ED45A", "#FFA938", "#3385FF", "#B98CFF", "#2BC4E0", "#DBDCDF",
-  "#70737C", "#FF8C8C", "#49E57D", "#FFC06E", "#69A5FF", "#D3B5FF", "#72DCF0", "#F7F7F8"];
+const ANSI_COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+  "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"];
 const ESC_RE = /\x1b\[([0-9;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b./g;
 const RULE_RE = /^\s*[─━═╌┄▔▁-]{8,}\s*$/;
 
-function c256(n) {
-  if (n < 16) return PAL[n];
-  if (n < 232) { n -= 16; const v = [0, 95, 135, 175, 215, 255]; return `rgb(${v[Math.floor(n / 36)]},${v[Math.floor(n / 6) % 6]},${v[n % 6]})`; }
-  const g = 8 + (n - 232) * 10;
-  return `rgb(${g},${g},${g})`;
+const rgbHex = (...rgb) => `#${rgb.map((n) => Math.min(255, n).toString(16).padStart(2, "0")).join("")}`;
+const rgbChannels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const luminance = (rgb) => rgb.reduce((sum, v, i) => {
+  const c = v / 255;
+  return sum + [0.2126, 0.7152, 0.0722][i] * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+}, 0);
+const contrastRatio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+function readableColor(fg, bg, dim, cache) {
+  const key = `${fg}${bg}${dim}`;
+  if (cache.has(key)) return cache.get(key);
+  const bgRGB = rgbChannels(bg), bgL = luminance(bgRGB);
+  const mix = (rgb, target, amount) => rgb.map((n, i) => Math.round(n + (target[i] - n) * amount));
+  let rgb = rgbChannels(fg);
+  if (dim) rgb = mix(rgb, bgRGB, 0.4);
+  if (contrastRatio(luminance(rgb), bgL) < LIGHT_TERM_CONTRAST) {
+    const endpoint = contrastRatio(bgL, 0) > contrastRatio(bgL, 1) ? 0 : 255;
+    const target = [endpoint, endpoint, endpoint];
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 8; i++) {
+      const mid = (lo + hi) / 2;
+      if (contrastRatio(luminance(mix(rgb, target, mid)), bgL) < LIGHT_TERM_CONTRAST) lo = mid;
+      else hi = mid;
+    }
+    rgb = mix(rgb, target, hi);
+  }
+  const color = rgbHex(...rgb);
+  cache.set(key, color);
+  return color;
 }
 
-function applySGR(st, params) {
-  const p = params === "" ? [0] : params.split(/[;:]/).map((x) => +x || 0);
+function c256(n, palette) {
+  if (n < 16) return palette[n];
+  if (n < 232) { n -= 16; const v = [0, 95, 135, 175, 215, 255]; return rgbHex(v[Math.floor(n / 36)], v[Math.floor(n / 6) % 6], v[n % 6]); }
+  const g = 8 + (Math.min(255, n) - 232) * 10;
+  return rgbHex(g, g, g);
+}
+
+function applySGR(st, params, palette) {
+  const p = params.replace(/([34]8):2:\d*:(\d+):(\d+):(\d+)(?=;|$)/g, "$1;2;$2;$3;$4").split(/[;:]/).map((x) => +x || 0);
   for (let i = 0; i < p.length; i++) {
     const x = p[i];
     if (x === 0) Object.assign(st, { fg: null, bg: null, b: 0, d: 0, it: 0, u: 0, inv: 0 });
@@ -749,52 +1587,67 @@ function applySGR(st, params) {
     else if (x === 23) st.it = 0;
     else if (x === 24) st.u = 0;
     else if (x === 27) st.inv = 0;
-    else if (x >= 30 && x <= 37) st.fg = PAL[x - 30];
-    else if (x >= 90 && x <= 97) st.fg = PAL[x - 82];
-    else if (x >= 40 && x <= 47) st.bg = PAL[x - 40];
-    else if (x >= 100 && x <= 107) st.bg = PAL[x - 92];
+    else if (x >= 30 && x <= 37) st.fg = palette[x - 30];
+    else if (x >= 90 && x <= 97) st.fg = palette[x - 82];
+    else if (x >= 40 && x <= 47) st.bg = palette[x - 40];
+    else if (x >= 100 && x <= 107) st.bg = palette[x - 92];
     else if (x === 39) st.fg = null;
     else if (x === 49) st.bg = null;
     else if (x === 38 || x === 48) {
       let c = null;
-      if (p[i + 1] === 5) { c = c256(p[i + 2] || 0); i += 2; }
-      else if (p[i + 1] === 2) { c = `rgb(${p[i + 2] || 0},${p[i + 3] || 0},${p[i + 4] || 0})`; i += 4; }
+      if (p[i + 1] === 5) { c = c256(p[i + 2] || 0, palette); i += 2; }
+      else if (p[i + 1] === 2) { c = rgbHex(p[i + 2] || 0, p[i + 3] || 0, p[i + 4] || 0); i += 4; }
       if (x === 38) st.fg = c; else st.bg = c;
     }
   }
 }
 
-function span(t, st) {
+function span(t, st, theme, contrastCache) {
   if (!t) return "";
   let fg = st.fg, bg = st.bg;
-  if (st.inv) [fg, bg] = [bg || "#171719", fg || "#E1E2E4"];
+  if (st.inv) [fg, bg] = [bg || theme.background, fg || theme.foreground];
+  if (contrastCache && (fg || bg || st.d)) {
+    fg = readableColor(fg || theme.foreground, bg || theme.background, st.d, contrastCache);
+  }
   const css = [];
   if (fg) css.push(`color:${fg}`);
   if (bg) css.push(`background:${bg}`);
   if (st.b) css.push("font-weight:700");
-  if (st.d) css.push("opacity:.6");
+  if (st.d && !contrastCache) css.push("opacity:.6");
   if (st.it) css.push("font-style:italic");
   if (st.u) css.push("text-decoration:underline");
   return css.length ? `<span style="${css.join(";")}">${esc(t)}</span>` : esc(t);
 }
 
 function ansiToHtml(text) {
+  const { theme } = terminalAppearance();
+  const palette = ANSI_COLORS.map((key) => theme[key]);
+  const contrastCache = lightTheme() ? new Map() : null;
   const st = { fg: null, bg: null, b: 0, d: 0, it: 0, u: 0, inv: 0 };
   return text.split("\n").map((line) => {
     let html = "", last = 0;
     for (const m of line.matchAll(ESC_RE)) {
-      html += span(line.slice(last, m.index), st);
+      html += span(line.slice(last, m.index), st, theme, contrastCache);
       last = m.index + m[0].length;
-      if (m[1] !== undefined) applySGR(st, m[1]);
+      if (m[1] !== undefined) applySGR(st, m[1], palette);
     }
-    html += span(line.slice(last), st);
+    html += span(line.slice(last), st, theme, contrastCache);
     return RULE_RE.test(line.replace(ESC_RE, "")) ? '<div class="rule"></div>' : `<div class="ln">${html}</div>`;
   }).join("");
 }
 
-let readerHash = "", readerBusy = false;
+let readerHash = "", readerBusy = false, readerCapture = null;
 const reader = $("#reader");
 const readerAtBottom = () => reader.scrollHeight - reader.scrollTop - reader.clientHeight < 48;
+
+function renderReader(stick) {
+  const top = reader.scrollTop;
+  // Claude's fullscreen UI uses the alternate screen: tmux keeps no scrollback for it
+  const note = readerCapture.alt ? `<div class="reader-note">Fullscreen app: only the current screen is available here. <button data-view="chat">Older messages → Chat</button></div>` : "";
+  reader.innerHTML = note + ansiToHtml(readerCapture.text);
+  reader.scrollTop = stick ? reader.scrollHeight : top;
+  if (state.reader) $("#reader-bottom").hidden = readerAtBottom();
+}
 
 async function loadReader(force) {
   const name = state.current;
@@ -807,12 +1660,8 @@ async function loadReader(force) {
     const data = await api(`/api/sessions/${encodeURIComponent(name)}/text?since=${force ? "" : readerHash}`);
     if (name !== state.current || data.same) return;
     readerHash = data.hash;
-    const stick = force || readerAtBottom();
-    // Claude's fullscreen UI uses the alternate screen: tmux keeps no scrollback for it
-    const note = data.alt ? `<div class="reader-note">Fullscreen app: only the current screen is available here. <button data-view="chat">Older messages → Chat</button></div>` : "";
-    reader.innerHTML = note + ansiToHtml(data.text);
-    if (stick) reader.scrollTop = reader.scrollHeight;
-    $("#reader-bottom").hidden = readerAtBottom();
+    readerCapture = data;
+    renderReader(force || readerAtBottom());
   } catch { /* the terminal's own status pill reports connection problems */ }
   finally { readerBusy = false; }
 }
@@ -826,6 +1675,7 @@ const VIEWS = {
 function setView(view) {
   state.view = view;
   state.reader = view === "reader";
+  M.mode = view;
   localStorage.setItem("view", view);
   reader.hidden = view !== "reader";
   chat.hidden = view !== "chat";
@@ -834,10 +1684,10 @@ function setView(view) {
   setIcon("#btn-view", VIEWS[view].icon());
   $("#btn-view").setAttribute("aria-label", `View: ${VIEWS[view].label}`);
   $("#reader-bottom").hidden = true;
-  if (view !== "term") exitScroll();
+  if (view !== "term") M.exitScroll();
   if (view === "reader") { readerHash = ""; loadReader(true); }
-  else if (view === "chat") { chatVersion = ""; loadChat(true); }
-  else fitSoon();
+  else if (view === "chat") M.loadChat(true);
+  else M.fitSoon();
 }
 
 reader.addEventListener("click", (e) => { const b = e.target.closest("[data-view]"); if (b) setView(b.dataset.view); });
@@ -852,21 +1702,18 @@ $("#btn-view").addEventListener("click", () => {
 });
 
 const scroller = () => (state.view === "chat" ? chat : reader);
-const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;
 for (const el of [reader, document.getElementById("chat")]) {
   el.addEventListener("scroll", () => { $("#reader-bottom").hidden = atBottom(el); }, { passive: true });
 }
 $("#reader-bottom").addEventListener("click", () => { const el = scroller(); el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); });
 setInterval(() => {
-  if (document.visibilityState !== "visible" || !state.current) return;
-  if (state.view === "reader") loadReader();
-  else if (state.view === "chat") loadChat();
+  if (document.visibilityState !== "visible") return;
+  if (state.current && state.view === "reader") loadReader();
+  for (const s of openSessions()) if (s.mode === "chat") s.loadChat();
 }, 1000);
 
 /* ------------------------------------------------------------ chat view */
 const chat = $("#chat");
-let chatVersion = "", chatBusy = false, chatTick = 0;
-const openGroups = new Set();
 
 function inline(t) {
   // t is already HTML-escaped
@@ -938,85 +1785,6 @@ function md(src) {
   return out.join("");
 }
 
-function toolRow(t) {
-  return `<div class="tool${t.error ? " err" : ""}"><b>${esc(t.name)}</b> ${esc(t.text)}</div>`;
-}
-
-function renderChat(messages) {
-  const html = [];
-  for (let i = 0; i < messages.length; i++) {
-    const m = messages[i];
-    if (m.kind === "tool") {
-      const group = [m];
-      while (i + 1 < messages.length && messages[i + 1].kind === "tool") group.push(messages[++i]);
-      const key = `${m.ts}|${m.name}`;
-      if (group.length <= 2) { html.push(`<div class="tools">${group.map(toolRow).join("")}</div>`); continue; }
-      const errs = group.filter((t) => t.error).length;
-      const last = group[group.length - 1];
-      html.push(`<details class="tools" data-key="${esc(key)}"${openGroups.has(key) ? " open" : ""}><summary>${group.length} tool calls${errs ? ` · ${errs} failed` : ""} · <b>${esc(last.name)}</b> ${esc(last.text)}</summary>${group.map(toolRow).join("")}</details>`);
-    } else if (m.kind === "user") {
-      const img = m.images ? `<span class="img">📷 ${m.images > 1 ? `${m.images} images` : "image"}</span>${m.text ? "\n" : ""}` : "";
-      html.push(`<div class="bubble me">${img}${esc(m.text)}</div>`);
-    } else if (m.kind === "assistant") {
-      html.push(`<div class="bubble ai md">${md(m.text)}</div>`);
-    } else if (m.kind === "note") {
-      html.push(`<div class="note">${esc(m.text)}</div>`);
-    }
-  }
-  $("#chat-list").innerHTML = html.join("") ||
-    `<div class="empty"><div class="t-headline2">No messages yet</div><div class="t-body2">Send Claude a message below.</div></div>`;
-}
-
-function renderChatFoot(status) {
-  const st = status && status.state;
-  let html = "";
-  if (st === "running") html = `<div class="typing"><i></i><i></i><i></i><span>Working…</span></div>`;
-  else if (st === "waiting") {
-    html = `<div class="approval"><div class="t-label1">Needs approval</div><p>${esc(status.message || "Claude is waiting for your permission.")}</p>
-      <div class="row">${[["1", "1"], ["2", "2"], ["3", "3"], ["Esc · No", "\x1b"]].map(([l, k]) => `<button class="key" data-send="${esc(k)}">${esc(l)}</button>`).join("")}
-      <button class="key" data-view="reader">See options</button></div></div>`;
-  }
-  const foot = $("#chat-foot");
-  if (foot.innerHTML !== html) foot.innerHTML = html;
-}
-
-$("#chat-foot").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  buzz();
-  if (b.dataset.view) setView(b.dataset.view);
-  else if (b.dataset.send) sendInput(b.dataset.send);
-});
-chat.addEventListener("toggle", (e) => {
-  const d = e.target;
-  if (d.dataset && d.dataset.key) d.open ? openGroups.add(d.dataset.key) : openGroups.delete(d.dataset.key);
-}, true);
-
-async function loadChat(force) {
-  const name = state.current;
-  if (!name || state.view !== "chat" || chatBusy) return;
-  const sel = getSelection();
-  if (!force && sel && !sel.isCollapsed && chat.contains(sel.anchorNode)) return;
-  // unchanged transcripts are cheap, but there's no need to ask every second while idle
-  if (!force && ++chatTick % 2 && !(state.sessions.find((s) => s.name === name)?.status?.state === "running")) return;
-  chatBusy = true;
-  try {
-    const data = await api(`/api/sessions/${encodeURIComponent(name)}/chat?since=${force ? "" : encodeURIComponent(chatVersion)}`);
-    if (name !== state.current || state.view !== "chat") return;
-    const stick = force || atBottom(chat);
-    renderChatFoot(data.status);
-    if (!data.same) {
-      chatVersion = data.version;
-      if (!data.transcript) {
-        $("#chat-list").innerHTML = `<div class="empty"><div class="t-headline2">No Claude conversation here</div><div class="t-body2">This session isn't running Claude, or it hasn't written a transcript yet. Try the Reader view.</div></div>`;
-      } else renderChat(data.messages);
-    }
-    if (stick) chat.scrollTop = chat.scrollHeight;
-    $("#reader-bottom").hidden = atBottom(chat);
-  } catch { /* the status pill covers connection problems */ }
-  finally { chatBusy = false; }
-}
-
 /* ------------------------------------------------------------ shortcuts */
 // Keys per the Claude Code docs (interactive mode / keybindings). Arrays = separate
 // keystrokes sent with a short pause, so a lone Esc isn't read as an Alt prefix.
@@ -1082,12 +1850,12 @@ function currentStatus() {
 }
 function updateSteer() {
   const show = !!state.current && currentStatus() === "running" && compose.value.trim().length > 0;
-  if ($("#steer").hidden === show) { $("#steer").hidden = !show; activate("view-term"); fitSoon(); }
+  if ($("#steer").hidden === show) { $("#steer").hidden = !show; activate("view-term"); M.fitSoon(); }
 }
 compose.addEventListener("input", updateSteer);
 $("#btn-steer").addEventListener("pointerdown", (e) => e.preventDefault());
 $("#btn-steer").addEventListener("click", () => {
-  sendCompose(true);
+  M.sendCompose(true);
   setTimeout(() => sendInput("\x18\x13"), 400);
   toast("Sent now", "positive");
   updateSteer();
@@ -1210,7 +1978,7 @@ function uploadShared(file, onProgress) {
 }
 
 function showFiles(path) {
-  disconnect();
+  M.disconnect();
   closeSheet(true);
   state.current = null;
   if (files.path !== path) { files.sig = ""; $("#files").innerHTML = ""; $("#view-files main").scrollTop = 0; }
@@ -1226,7 +1994,9 @@ function activate(id) {
   document.documentElement.style.setProperty("--toast-offset", `${offset}px`);
 }
 
-function openSession(name) {
+function openSession(name, mode) {
+  if (desk.on) { place(name, mode); return; }
+  if (mode) state.view = mode;
   state.fromHome = !state.current;
   location.hash = `#/s/${encodeURIComponent(name)}`;
 }
@@ -1240,41 +2010,44 @@ $("#btn-back").addEventListener("click", goHome);
 async function showTerm(name) {
   closeSheet(true);
   state.current = name;
+  M.name = name;
   activate("view-term");
   $("#term-title").textContent = name;
   updateTermSubtitle();
   if (!state.sessions.length) loadSessions();
-  compose.value = localStorage.getItem(`draft:${name}`) || "";
+  M.loadDraft();
   if (state.pendingShare) {
     const { paths, text } = state.pendingShare;
     state.pendingShare = null;
-    if (text) insertAtCursor(text + " ");
-    paths.forEach((p) => insertAtCursor(p + " "));
+    if (text) M.insertAtCursor(text + " ");
+    paths.forEach((p) => M.insertAtCursor(p + " "));
     if (paths.length) toast(`${paths.length} shared file${paths.length > 1 ? "s" : ""} added to your message`, "positive");
   }
-  growCompose();
+  readerCapture = null;
   reader.innerHTML = "";
-  $("#chat-list").innerHTML = "";
-  $("#chat-foot").innerHTML = "";
-  openGroups.clear();
+  M.resetChat();
   setView(state.view);
   updateSteer();
   await fontsReady;
-  initTerm();
-  term.reset();
+  if (!M.term) { M.initTerm(); initScrollGesture(); }
+  M.term.reset();
   activate("view-term"); // recompute toast offset now that the composer is laid out
-  requestAnimationFrame(() => { retry = 0; connect(name); });
+  requestAnimationFrame(() => { M.retry = 0; M.connect(); });
 }
 
 function showHome() {
-  disconnect();
+  M.disconnect();
   state.current = null;
   files.path = null;
   activate("view-home");
   loadSessions();
+  loadHistory();
+  loadUsage();
 }
 
 function route() {
+  if (!$("#sub-view").hidden) closeSubView();
+  if (desk.on) return;
   const m = location.hash.match(/^#\/s\/(.+)$/);
   const f = location.hash.match(/^#\/f(?:\/(.*))?$/);
   if (m) { files.path = null; showTerm(decodeURIComponent(m[1])); }
@@ -1293,7 +2066,10 @@ setInterval(() => {
 }, 4000);
 // files view: re-list every 2s so new files appear almost at once
 setInterval(() => { if (document.visibilityState === "visible" && files.path !== null) loadFiles(true); }, 2000);
-setInterval(() => { if (document.visibilityState === "visible" && !state.current) loadAccounts(); }, 60000);
+setInterval(() => { if (document.visibilityState === "visible" && !state.current && !accountDialog.open) loadAccounts(); }, 60000);
+const homeOn = () => !desk.on && $("#view-home").classList.contains("active");
+setInterval(() => { if (document.visibilityState === "visible" && (desk.on || homeOn())) loadHistory(); }, 30000);
+setInterval(() => { if (document.visibilityState === "visible" && (desk.on || homeOn())) loadUsage(); }, 60000);
 
 /* share target: /share redirects to #shared=<json> */
 function handleShare() {
@@ -1324,8 +2100,776 @@ async function pickSessionForShare() {
   });
 }
 
+/* ------------------------------------------------------------ desktop: sidebar + 1 / 2 / 2×2 panes */
+// Wide window + mouse (the Windows PWA). Each pane is its own Sess; the phone views stay hidden.
+// each window keeps its own layout: the main window under "desk", a popped-out one under "desk:<win>"
+const WIN = (/^[a-z0-9]{1,16}$/.exec(new URLSearchParams(location.search).get("win") || "") || [""])[0];
+const DESK_KEY = WIN ? `desk:${WIN}` : "desk";
+// a mouse means desktop; only a really narrow main window falls back to the phone UI (a popped-out pane never does)
+const deskMQ = matchMedia(WIN ? "(pointer: fine)" : "(min-width: 640px) and (pointer: fine)");
+const PRESETS = [1, 2, 4];
+const AGENTS = ["claude", "codex", "gemini"];
+const SESSION_MIME = "application/x-mcc-session";
+const FOLDER_MIME = "application/x-mcc-folder";
+const SUB_MIME = "application/x-mcc-subagent";
+const SUB_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
+const loadJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const desk = { on: false, built: false, preset: 1, focused: 0, panes: [], alerts: new Set(), es: null, html: "", history: [], pastOpen: new Set() };
+const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// server may not send `agent` yet: fall back to the command name
+const agentOf = (s) => (!s ? null : s.agent !== undefined ? s.agent : s.command === "claude" ? "claude" : null);
+const sessionInfo = (name) => state.sessions.find((s) => s.name === name);
+
+// sessions whose chat polls every second: live ones, and subagent views (past conversations don't refresh)
+function openSessions() {
+  if (desk.on) return desk.panes.filter((p) => p.i < desk.preset && (p.s.name || p.s.past?.sub)).map((p) => p.s);
+  return [...(state.current ? [M] : []), ...(SUBV.past?.sub ? [SUBV] : [])];
+}
+
+function saveLayout() {
+  localStorage.setItem(DESK_KEY, JSON.stringify({
+    preset: desk.preset, focused: desk.focused, panes: desk.panes.map((p) => ({ name: p.s.name, mode: p.s.mode, past: p.s.past })),
+  }));
+}
+
+function buildDesk() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(DESK_KEY) || "{}") || {}; } catch { /* reset */ }
+  desk.preset = PRESETS.includes(saved.preset) ? saved.preset : 1;
+  desk.focused = Math.min(Math.max(0, +saved.focused || 0), desk.preset - 1);
+  $("#desk-new").innerHTML = I.plus + "<span>New session</span>";
+  setIcon("#desk-refresh", I.refresh);
+  for (let i = 0; i < 4; i++) {
+    const root = document.createElement("section");
+    root.className = "pane";
+    root.setAttribute("aria-label", `Pane ${i + 1}`);
+    root.innerHTML = `
+      <header class="pane-head">
+        <div class="pane-title"><span class="pane-name"></span><button type="button" class="icon-btn" data-rename aria-label="Rename" title="Rename">${I.edit}</button><span class="pane-tags"></span></div>
+        <div class="pane-actions">
+          <select class="sel pane-model" aria-label="Model of pane ${i + 1}" title="Model for this session only" hidden></select>
+          <select class="sel pane-effort" aria-label="Effort of pane ${i + 1}" title="Effort for this session only" hidden></select>
+          <button type="button" class="btn sm solid primary" data-continue hidden>Continue</button>
+          <div class="seg" role="group" aria-label="View of pane ${i + 1}">
+            <button type="button" data-mode="chat" title="Alt+T">Chat</button><button type="button" data-mode="term" title="Alt+T">Terminal</button>
+          </div>
+          <button type="button" class="icon-btn" data-pop aria-label="Pop out pane ${i + 1}" title="Open in a new window">${I.popout}</button>
+          <button type="button" class="icon-btn" data-x aria-label="Close pane ${i + 1}" title="Close pane (the session keeps running)">${I.close}</button>
+        </div>
+      </header>
+      <div class="pane-body">
+        <div class="pane-term" hidden></div>
+        <div class="chat" hidden><div class="subs" hidden></div><div class="chat-list"></div><div class="chat-foot"></div></div>
+        <div class="pane-empty empty"><div class="t-headline2">Empty pane</div><div class="t-body2">Pick a session on the left, or drag one here.</div></div>
+        <button type="button" class="term-status"><span class="dot"></span><span></span></button>
+      </div>
+      <div class="up-chips" hidden></div>
+      <div class="composer">
+        <div class="field-dark"><textarea rows="1" placeholder="Message · Enter sends, Shift+Enter newline" autocomplete="off" aria-label="Message for pane ${i + 1}"></textarea></div>
+        <button type="button" class="icon-btn solid" data-go aria-label="Send">${I.send}</button>
+      </div>`;
+    const q = (s) => $(s, root);
+    const p = { i, root };
+    p.s = new Sess(
+      { term: q(".pane-term"), chat: q(".chat"), list: q(".chat-list"), foot: q(".chat-foot"), compose: q("textarea"), status: q(".term-status"), chips: q(".up-chips") },
+      {
+        view: () => setPaneMode(p, "term"), // "See options" on an approval prompt
+        ended: (name) => { toast(`Session “${name}” has ended`, "cautionary"); assignPane(p, null); },
+        chatLoaded: () => { if (p.s.past?.sub) renderPaneHead(p); },
+        openSub: (b) => openSub(b, p),
+      },
+    );
+    const sv = (Array.isArray(saved.panes) && saved.panes[i]) || {};
+    p.s.name = NAME_RE.test(sv.name || "") ? sv.name : null;
+    p.s.mode = sv.mode === "term" ? "term" : "chat";
+    const sp = sv.past;
+    if (!p.s.name && sp && AGENTS.includes(sp.agent) && (sp.sub ? SUB_ID_RE : ID_RE).test(sp.id || "")) {
+      p.s.past = { agent: sp.agent, id: sp.id, title: String(sp.title || ""), cwd: String(sp.cwd || ""),
+        host: sp.host, profile: sp.profile, profileLabel: sp.profileLabel, ...(sp.sub ? { sub: true } : {}) };
+    }
+    p.s.loadDraft();
+    q("[data-go]").addEventListener("click", () => { p.s.sendCompose(true); p.s.el.compose.focus(); });
+    q(".seg").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) setPaneMode(p, b.dataset.mode); });
+    q("[data-x]").addEventListener("click", () => assignPane(p, null));
+    q("[data-pop]").addEventListener("click", () => popOut(p));
+    q("[data-continue]").addEventListener("click", (e) => continuePast(p.s, e.currentTarget, (name) => placeIn(p, name)));
+    q("[data-rename]").addEventListener("click", (e) => startRename(p.s.name, p.s.past, q(".pane-name"), e.currentTarget));
+    for (const kind of ["model", "effort"]) q(`.pane-${kind}`).addEventListener("change", (e) => setModel(p.s.name, kind, e.currentTarget));
+    root.addEventListener("focusin", () => focusPane(i));
+    root.addEventListener("pointerdown", () => focusPane(i));
+    root.addEventListener("dragover", (e) => { if (dragKind(e)) { e.preventDefault(); root.classList.add("drop"); } });
+    root.addEventListener("dragleave", (e) => { if (!root.contains(e.relatedTarget)) root.classList.remove("drop"); });
+    root.addEventListener("drop", (e) => {
+      root.classList.remove("drop");
+      const kind = dragKind(e);
+      if (!kind) return;
+      e.preventDefault();
+      if (kind === "session") placeIn(p, e.dataTransfer.getData(SESSION_MIME));
+      else if (kind === "sub") {
+        let b = null;
+        try { b = JSON.parse(e.dataTransfer.getData(SUB_MIME)); } catch { /* not ours */ }
+        if (b && ["claude", "codex"].includes(b.agent) && SUB_ID_RE.test(b.id || "")) { assignPane(p, null, "chat", { ...subPast(b), info: b }); focusPane(i); }
+      }
+      else if (p.s.name) { focusPane(i); p.s.uploadFiles(e.dataTransfer.files); }
+      else toast("Open a session in this pane first", "cautionary");
+    });
+    $("#desk-grid").appendChild(root);
+    desk.panes.push(p);
+  }
+}
+
+function dragKind(e) {
+  const types = [...(e.dataTransfer?.types || [])];
+  return types.includes(SESSION_MIME) ? "session" : types.includes(SUB_MIME) ? "sub" : types.includes("Files") ? "files" : null;
+}
+
+function defaultMode(name) {
+  const s = sessionInfo(name);
+  return !s || AGENTS.includes(agentOf(s)) ? "chat" : "term";
+}
+
+function ensureConn(s) { if (s.name && !s.ws) { s.retry = 0; s.connect(); } }
+
+async function setPaneMode(p, mode) {
+  const s = p.s;
+  s.mode = mode;
+  s.el.chat.hidden = !(s.name || s.past) || mode !== "chat";
+  s.el.term.hidden = !s.name || mode !== "term";
+  p.root.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+  saveLayout();
+  if (s.past && mode === "chat" && p.i < desk.preset) s.loadChat(true);
+  if (!s.name || p.i >= desk.preset) return;
+  if (mode === "chat") { ensureConn(s); s.loadChat(true); return; }
+  let fresh = false;
+  if (!s.term) { await fontsReady; if (!s.term) { s.initTerm(); fresh = true; } }
+  requestAnimationFrame(() => {
+    if (s.mode !== "term" || !s.name) return;
+    s.fitNow();
+    if (fresh && s.ws) { s.retry = 0; s.connect(); } // output was dropped while there was no terminal: re-attach to redraw
+    else if (s.ws) s.send({ t: "r", ...s.size }); // showing the terminal claims the window size
+    else ensureConn(s);
+  });
+}
+
+function showPane(p) {
+  const s = p.s, on = p.i < desk.preset;
+  p.root.hidden = !on;
+  if (!on || !s.name) s.disconnect();
+  $(".pane-empty", p.root).hidden = !!(s.name || s.past);
+  $(".composer", p.root).hidden = $(".seg", p.root).hidden = !!s.past; // read-only
+  s.el.compose.disabled = !s.name;
+  $("[data-go]", p.root).disabled = !s.name;
+  $("[data-x]", p.root).disabled = $("[data-pop]", p.root).disabled = !(s.name || s.past);
+  p.root.querySelectorAll("[data-mode]").forEach((b) => { b.disabled = !s.name; });
+  setPaneMode(p, s.mode);
+  renderPaneHead(p);
+}
+
+// move a pane's session into a new window (e.g. on the other monitor), seeded with a one-pane layout
+// shortcut: popped-out windows' layouts stay in localStorage after they close (tiny); prune if it ever matters
+function popOut(p) {
+  const s = p.s;
+  if (!s.name && !s.past) return;
+  const win = Date.now().toString(36);
+  localStorage.setItem(`desk:${win}`, JSON.stringify({ preset: 1, focused: 0, panes: [{ name: s.name, mode: s.mode, past: s.past }] }));
+  if (!window.open(`${location.pathname}?win=${win}`, `mcc-${win}`, "popup,width=1100,height=800")) {
+    toast("The browser blocked the new window", "cautionary");
+    return;
+  }
+  assignPane(p, null);
+}
+
+function assignPane(p, name, mode, past = null) {
+  const s = p.s;
+  s.disconnect();
+  s.clearUploads();
+  s.resetChat();
+  if (s.term) s.term.reset();
+  s.name = name;
+  s.past = name || !past ? null : (({ info, ...rest }) => rest)(past); // info: a subagent's bubble data, shown until the first load
+  s.mode = past ? "chat" : mode || (name ? defaultMode(name) : s.mode);
+  s.loadDraft();
+  if (s.past?.sub) s.subInfo = past.info || null;
+  if (name) desk.alerts.delete(name);
+  p.used = Date.now();
+  showPane(p);
+  saveLayout();
+  renderDesk();
+}
+
+function placeIn(p, name, mode) {
+  if (!NAME_RE.test(name || "")) return;
+  // a session lives in one pane at a time: dragging it elsewhere moves it
+  for (const q of desk.panes) if (q !== p && q.s.name === name) assignPane(q, null);
+  if (p.s.name !== name) assignPane(p, name, mode);
+  else if (mode && mode !== p.s.mode) setPaneMode(p, mode);
+  focusPane(p.i, true);
+}
+
+function sessionTarget() {
+  const focused = desk.panes[desk.focused];
+  if (!focused.s.name && !focused.s.past) return focused;
+  return desk.panes.find((p) => p.i < desk.preset && !p.s.name && !p.s.past) || focused;
+}
+
+function place(name, mode) {
+  const shown = desk.panes.find((q) => q.i < desk.preset && q.s.name === name);
+  placeIn(shown || sessionTarget(), name, mode);
+}
+
+function placePast(e) {
+  const shown = desk.panes.find((q) => q.i < desk.preset && q.s.past && conversationKey(q.s.past) === conversationKey(e));
+  if (shown) { focusPane(shown.i); return; }
+  const p = sessionTarget();
+  assignPane(p, null, "chat", e);
+  focusPane(p.i);
+}
+
+// resume a past conversation as a new tmux session, then open(name) if sess still shows it
+async function continuePast(sess, btn, open) {
+  const past = sess.past;
+  if (!past) return;
+  const name = uniqueName(`${(baseName(past.cwd) || "home").slice(0, 30)}-${past.id.slice(-4)}`);
+  btn.classList.add("loading");
+  try {
+    await api("/api/sessions", { method: "POST", body: JSON.stringify({ name, dir: past.cwd, account: "auto", resume: past.id, profile: past.profile || "" }) });
+    await loadSessions();
+    if (sess.past === past) open(name);
+    loadHistory();
+  } catch (err) {
+    toast(err.message, "negative", 4000);
+  } finally {
+    btn.classList.remove("loading");
+  }
+}
+
+/* subagents open only from their bubble (click or drag), read-only: an empty pane, else the least recently talked-in one */
+// when a pane last saw a conversation turn: its session's last prompt/answer (status ts from the hooks, else tmux
+// activity); panes showing a past conversation or subagent count from when they were opened. Seconds.
+function lastTalk(q) {
+  const s = q.s.name && sessionInfo(q.s.name);
+  return s ? (s.status?.ts || s.activity || 0) : q.s.past ? (q.used || 0) / 1000 : 0;
+}
+function subTarget(parent) {
+  const panes = desk.panes.filter((q) => q.i < desk.preset && q !== parent);
+  return panes.find((q) => !q.s.name && !q.s.past) || panes.sort((a, b) => lastTalk(a) - lastTalk(b))[0];
+}
+const subPane = (b) => desk.panes.find((q) => q.i < desk.preset && q.s.past?.sub && conversationKey(q.s.past) === conversationKey(b));
+
+function openSub(b, parent) {
+  const shown = subPane(b);
+  const p = shown || (desk.preset > 1 && subTarget(parent)) || desk.panes[desk.focused];
+  if (!shown) assignPane(p, null, "chat", { ...subPast(b), info: b });
+  focusPane(p.i);
+}
+
+function focusPane(i, focusInput) {
+  if (i >= desk.preset) return;
+  desk.panes[i].used = Date.now();
+  if (desk.focused !== i) { desk.focused = i; saveLayout(); }
+  desk.panes.forEach((p) => p.root.classList.toggle("focused", p.i === i));
+  const p = desk.panes[i];
+  if (p.s.name && desk.alerts.delete(p.s.name)) renderDesk();
+  if (focusInput) (p.s.mode === "term" && p.s.term ? p.s.term : p.s.el.compose).focus();
+}
+
+// shrinking keeps the most recently used panes (last turn or last focus); a kept pane outside the new layout swaps
+// into the slot of a dropped one, so kept panes stay where they were when they can (the dropped one stays hidden there)
+function keepRecent(n) {
+  const recent = (q) => Math.max(lastTalk(q), (q.used || 0) / 1000);
+  const shown = desk.panes.slice(0, desk.preset);
+  const keep = new Set([...shown].sort((a, b) => recent(b) - recent(a)).slice(0, n));
+  const free = shown.slice(0, n).filter((q) => !keep.has(q));
+  const snap = (q) => ({ name: q.s.name, mode: q.s.mode, past: q.s.past, used: q.used });
+  const put = (q, x) => { assignPane(q, x.name, x.mode, x.name ? null : x.past); q.used = x.used; };
+  for (const k of shown.slice(n).filter((q) => keep.has(q))) {
+    const d = free.shift();
+    const a = snap(k), b = snap(d);
+    if (d.i === desk.focused || k.i === desk.focused) desk.focused = d.i;
+    put(d, a);
+    put(k, b);
+  }
+}
+
+function setPreset(n) {
+  if (n < desk.preset) keepRecent(n);
+  desk.preset = n;
+  desk.focused = Math.min(desk.focused, n - 1);
+  $("#desk-grid").dataset.n = n;
+  document.querySelectorAll("[data-preset]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.preset === n)));
+  desk.panes.forEach(showPane);
+  focusPane(desk.focused);
+  saveLayout();
+  renderDesk();
+}
+
+function renderPaneHead(p) {
+  const name = p.s.name, past = p.s.past, s = sessionInfo(name), agent = past ? past.agent : agentOf(s);
+  $(".pane-name", p.root).textContent = name || (past && (past.title || "Past conversation")) || `Pane ${p.i + 1}`;
+  $(".pane-name", p.root).title = past ? (past.sub ? `${past.title} · subagent, read-only` : `${past.title} · ${past.cwd}`) : name || "";
+  $("[data-rename]", p.root).hidden = !(name || past) || !!past?.sub || !!s?.host;
+  $("[data-rename]", p.root).setAttribute("aria-label", name ? `Rename session ${name}` : "Rename this conversation");
+  const cont = $("[data-continue]", p.root);
+  cont.hidden = !past || !!past.sub || !!past.host; // Windows: resume there with `wm claude --resume <id>`
+  if (past) cont.title = `Resume this conversation in a new tmux session in ${past.cwd}${{ claude: " (default Claude account)", codex: " (codex resume)", gemini: " (agy --conversation)" }[past.agent] || ""}`;
+  const live = name && !past && s;
+  for (const kind of ["model", "effort"]) { // Claude and Codex: switch for this session only (server drives the CLI's picker)
+    const sel = $(`.pane-${kind}`, p.root);
+    sel.hidden = !(live && !s.host && (agent === "claude" || agent === "codex"));
+    if (sel.hidden) continue;
+    if (sel.dataset.agent !== agent) { sel.innerHTML = paneOptions(agent, kind); sel.dataset.agent = agent; }
+    if (document.activeElement !== sel && !sel.disabled) sel.value = s[kind] || "";
+  }
+  const info = past?.sub && p.s.subInfo, sm = info ? subModel(info) : "";
+  const tags = agentIcon(agent) + winBadge(past || s) + profileBadge(past || s) + (live && agent === "gemini" && (s.model || s.effort) ? `<span class="badge neutral">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") +
+    (past?.sub ? (sm ? `<span class="badge neutral">${esc(sm)}</span>` : "") +
+      (info ? statusBadge({ state: info.running ? "running" : "done" }) : '<span class="badge neutral">subagent</span>')
+    : past ? '<span class="badge neutral">past · read-only</span>' : statusBadge(agent && agent !== "shell" && s.status));
+  const box = $(".pane-tags", p.root);
+  if (box.innerHTML !== tags) box.innerHTML = tags;
+  p.root.classList.toggle("alert", !!name && desk.alerts.has(name));
+  if (WIN && p.i === 0) document.title = name || past?.title || APP_TITLE; // a popped-out window is named after its session
+}
+
+async function setModel(name, kind, sel) {
+  const s = sessionInfo(name), v = sel.value;
+  sel.disabled = true;
+  toast(`Switching ${kind} to ${v || "default"}…`, "normal", 15000);
+  try {
+    await api(`/api/sessions/${encodeURIComponent(name)}/model`, { method: "POST", body: JSON.stringify({ [kind]: v }) });
+    if (s) s[kind] = v;
+    toast(`${kind === "model" ? "Model" : "Effort"}: ${v || "default"} (this session only)`, "positive");
+  } catch (err) {
+    sel.value = (s && s[kind]) || "";
+    toast(err.message, "negative", 5000);
+  } finally {
+    sel.disabled = false;
+  }
+}
+
+/* ✎ rename in place: Enter saves, Esc or leaving the field cancels */
+function editInline(target, value, max, label, save, btn) {
+  const input = document.createElement("input");
+  Object.assign(input, { className: "inline-edit", value, maxLength: max, spellcheck: false });
+  input.setAttribute("aria-label", label);
+  target.hidden = true;
+  target.after(input);
+  desk.editing = true;
+  let done = false;
+  const finish = async (ok) => {
+    if (done) return;
+    done = true;
+    let kept = value, v = input.value.trim();
+    if (ok && v !== value) try { await save(v); kept = v; } catch (err) { toast(err.message, "negative", 4000); }
+    const refocus = document.activeElement === input;
+    input.remove();
+    target.hidden = false;
+    desk.editing = false;
+    renderDesk();
+    // a re-rendered sidebar row has a new ✎ button: find it by what it renames
+    const again = btn.isConnected ? btn : $(btn.dataset.renamePast ? `[data-rename-past="${CSS.escape(btn.dataset.renamePast)}"]` : `.ds[data-name="${CSS.escape(kept)}"] [data-rename]`, listEl());
+    if (refocus && again) again.focus();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  input.addEventListener("blur", () => finish(false));
+  input.focus();
+  input.select();
+}
+
+function startRename(name, past, target, btn) {
+  if (name) editInline(target, name, 40, `New name for ${name}`, (v) => renameSession(name, v), btn);
+  else if (past) editInline(target, past.title, 120, "Conversation title (empty = automatic)", (v) => renamePast(past, v), btn);
+}
+
+async function renameSession(old, name) {
+  if (!NAME_RE.test(name)) throw new Error("Use letters, numbers, - or _ (max 40).");
+  await api(`/api/sessions/${encodeURIComponent(old)}/rename`, { method: "POST", body: JSON.stringify({ name }) });
+  const draft = localStorage.getItem(`draft:${old}`);
+  if (draft !== null) { localStorage.setItem(`draft:${name}`, draft); localStorage.removeItem(`draft:${old}`); }
+  if (desk.alerts.delete(old)) desk.alerts.add(name);
+  for (const p of desk.panes) if (p.s.name === old) { p.s.name = name; if (p.s.ws) { p.s.retry = 0; p.s.connect(); } }
+  saveLayout();
+  await loadSessions();
+}
+
+async function renamePast(past, title) {
+  const r = await api(`/api/history/${past.agent}/${encodeURIComponent(past.id)}/title?${conversationScope(past)}`, { method: "POST", body: JSON.stringify({ title }) });
+  for (const x of [...desk.history.flatMap((f) => f.items), ...desk.panes.map((p) => p.s.past), SUBV.past]) {
+    if (x && conversationKey(x) === conversationKey(past)) x.title = r.title;
+  }
+  saveLayout();
+}
+
+/* AI usage strip (desktop sidebar, top of the phone home): 5h % · week %, 5h reset time; weekly reset in the tooltip */
+const hm = (t) => new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const dhm = (t) => new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+async function loadUsage() {
+  let u;
+  try { u = await api("/api/usage"); } catch { return; }
+  const pct = (v) => (v == null ? "–" : `${Math.round(v)}%`);
+  const rows = [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"]].filter(([k]) => u[k]).map(([k, name]) => {
+    const x = u[k];
+    const tip = [`${name} (${k === "claude" ? "active account" : "default CLI login"}): 5-hour ${pct(x.five)}${x.fiveReset ? `, resets ${hm(x.fiveReset)}` : ""}`,
+      `week ${pct(x.week)}${x.weekReset ? `, resets ${dhm(x.weekReset)}` : ""}`].join(" · ") + (x.asOf ? ` (as of ${hm(x.asOf)})` : "");
+    // one thin line gauge each for the 5-hour and weekly windows
+    const gauge = (label, v, reset) => `<span class="dg-gauge${v >= 80 ? " hot" : ""}"><b>${label}</b><i><u style="width:${Math.min(100, v || 0)}%"></u></i><span>${pct(v)}</span><span class="t-caption1">${reset}</span></span>`;
+    // two lines per AI: the 5-hour window, then the week, each with its reset time
+    return `<div class="du" role="group" title="${esc(tip)}" aria-label="${esc(tip)}">${I[k]}<div class="du-lines">${gauge("5h", x.five, x.fiveReset ? hm(x.fiveReset) : "reset")}` +
+      `${gauge("W", x.week, x.weekReset ? dhm(x.weekReset) : "reset")}</div></div>`;
+  });
+  for (const el of [$("#desk-usage"), $("#home-usage")]) {
+    el.innerHTML = rows.join("");
+    el.hidden = !rows.length;
+  }
+}
+
+async function loadHistory() {
+  try {
+    desk.history = (await api("/api/history")).folders;
+    renderDesk();
+  } catch { /* the sidebar still shows live sessions */ }
+}
+
+async function morePast(cwd) {
+  const f = desk.history.find((x) => x.cwd === cwd);
+  if (!f) return;
+  try {
+    const { folders } = await api(`/api/history?cwd=${encodeURIComponent(cwd)}&offset=${f.items.length}`);
+    if (folders[0]) f.items.push(...folders[0].items);
+    renderDesk();
+  } catch (err) { toast(err.message, "negative"); }
+}
+
+// one group per folder (live sessions + past conversations): folders never dragged come first, most
+// recently active first, then the order saved by dragging folder headers ("deskOrder")
+function deskGroups() {
+  const groups = new Map();
+  const get = (cwd) => groups.get(cwd) || groups.set(cwd, { cwd, t: 0, live: [], past: null }).get(cwd);
+  for (const s of state.sessions) { const g = get(s.host ? WIN_GROUP : s.path); g.live.push(s); g.t = Math.max(g.t, s.activity); }
+  for (const f of desk.history) { const g = get(f.cwd); g.past = f; g.t = Math.max(g.t, f.mtime); }
+  const order = loadJSON("deskOrder", []);
+  const rank = (g) => { const i = order.indexOf(g.cwd); return i < 0 ? -1 : i; };
+  return [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.t - a.t);
+}
+
+// folder accordion: saved open/closed per folder ("deskFolders"); unsaved ones are open when they have live sessions
+const folderOpen = (g) => loadJSON("deskFolders", {})[g.cwd] ?? g.live.length > 0;
+
+// the session list: desktop sidebar, or the phone home (no panes: nothing "shown"; no HTML5 drag, folders reorder by long-press)
+const listEl = () => $(desk.on ? "#desk-sessions" : "#sessions");
+function renderDesk() {
+  if (!desk.on) {
+    const html = groupsHTML(new Map(), new Set(), true);
+    if (html !== state.homeHTML && !desk.editing && !desk.drag?.on) { $("#sessions").innerHTML = html; state.homeHTML = html; }
+    return;
+  }
+  const shown = new Map(desk.panes.filter((p) => p.i < desk.preset && p.s.name).map((p) => [p.s.name, p.i]));
+  const pastShown = new Set(desk.panes.filter((p) => p.i < desk.preset && p.s.past).map((p) => conversationKey(p.s.past)));
+  const html = groupsHTML(shown, pastShown, false);
+  // keep the DOM (keyboard focus, a drag in progress, a rename being typed) when nothing changed
+  if (html !== desk.html && !desk.editing) { $("#desk-sessions").innerHTML = html; desk.html = html; }
+  desk.panes.forEach(renderPaneHead);
+}
+
+function groupsHTML(shown, pastShown, phone) {
+  const drag = phone ? "" : ' draggable="true"';
+  const liveRow = (s) => {
+    const agent = agentOf(s);
+    const st = agent && agent !== "shell" ? s.status : null;
+    const where = shown.has(s.name) ? `<span class="badge brand" title="In pane ${shown.get(s.name) + 1}">${shown.get(s.name) + 1}</span>` : "";
+    const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? `${s.attached} attached` : "Attached"}</span>` : "";
+    const preview = phone && st?.message && (st.state === "done" || st.state === "waiting") ? `<span class="preview">${esc(st.message)}</span>` : "";
+    return `<div class="ds${shown.has(s.name) ? " shown" : ""}${desk.alerts.has(s.name) ? " alert" : ""}"${drag} data-name="${esc(s.name)}">
+      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(s.name)}</span>${profileBadge(s)}${statusBadge(st)}${winBadge(s)}${where}${att}</span>${s.host ? `<span class="desc">${esc(s.path)}</span>` : AGENT_NAMES[agent] ? (s.model || s.effort ? `<span class="desc">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") : `<span class="desc">${esc(agent || s.command)}</span>`}${preview}</button>
+      ${s.host ? "" : `<button type="button" class="icon-btn" data-rename aria-label="Rename ${esc(s.name)}" title="Rename">${I.edit}</button>`}
+      <button type="button" class="icon-btn" data-more aria-label="Options for ${esc(s.name)}">${I.more}</button>
+    </div>`;
+  };
+  const pastRows = (f) => f.items.map((e) => {
+    const key = conversationKey(e);
+    return `<div class="dpr${pastShown.has(key) ? " shown" : ""}"><button type="button" class="dp" data-past="${esc(key)}" title="${esc(e.title)}">
+      <span class="label">${esc(e.title || "(untitled)")}</span><span class="desc">${agentIcon(e.agent)}${esc(ago(e.mtime))}${profileBadge(e)}</span></button>
+      <button type="button" class="icon-btn" data-rename-past="${esc(key)}" aria-label="Rename ${esc(e.title || "(untitled)")}" title="Rename">${I.edit}</button></div>`;
+  }).join("") +
+    (f.items.length < f.total ? `<button type="button" class="dg-more" data-more-past="${esc(f.cwd)}">More (${f.total - f.items.length})</button>` : "");
+  const groups = deskGroups();
+  return groups.length ? groups.map((g) => {
+    const open = desk.pastOpen.has(g.cwd), fold = folderOpen(g);
+    return `<div class="dg" data-dir="${esc(g.cwd)}">
+      <div class="dg-head"${drag} title="${phone ? "Hold, then drag" : "Drag"} to reorder folders">
+        <button type="button" class="dg-toggle dg-fold" data-fold="${esc(g.cwd)}" aria-expanded="${fold}">${I.chevronR}<span class="dg-path" title="${esc(g.cwd)}">${esc(g.cwd)}</span>${fold ? "" : `<span class="dg-count">${g.live.length || ""}</span>`}</button>
+        ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="dg-new" data-new="${esc(g.cwd)}" aria-label="New session in ${esc(g.cwd)}">${I.plus}<span>New session</span></button>`}</div>
+      ${!fold ? "" : g.live.map(liveRow).join("") +
+        (g.past ? `<button type="button" class="dg-toggle" data-toggle="${esc(g.cwd)}" aria-expanded="${open}">${I.chevronR}<span>Past conversations (${g.past.total})</span></button>${open ? pastRows(g.past) : ""}` : "")}
+    </div>`;
+  }).join("") : `<div class="empty"><div class="t-headline2">No sessions yet</div><div class="t-body2">Start one with “New session”.</div></div>`;
+}
+
+/* in-app notifications from the hook events */
+function startEvents() {
+  if (desk.es || !window.EventSource) return;
+  desk.es = new EventSource("/api/events");
+  desk.es.onmessage = (e) => {
+    let ev;
+    try { ev = JSON.parse(e.data); } catch { return; }
+    onDeskEvent(ev);
+  };
+}
+
+function onDeskEvent(ev) {
+  const what = { stop: "done", permission: "needs approval" }[ev.kind];
+  if (!what || !desk.on) return;
+  loadSessions();
+  if (desk.panes[desk.focused].s.name !== ev.session) { // the focused pane's session is already in view
+    desk.alerts.add(ev.session);
+    renderDesk();
+    deskToast(ev, what);
+  }
+  if (localStorage.getItem("winNotify") === "1" && !document.hasFocus() && window.Notification && Notification.permission === "granted") {
+    try {
+      const n = new Notification(`${ev.session}: ${what}`, { body: ev.message || "", tag: `mobile-cc-${ev.session}`, silent: true });
+      n.onclick = () => { window.focus(); place(ev.session); n.close(); };
+    } catch { /* not allowed here */ }
+  }
+}
+
+function deskToast(ev, what) {
+  const box = $("#desk-toasts");
+  box.querySelectorAll(".dtoast").forEach((t) => t.dataset.s === ev.session && t.remove());
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `dtoast${ev.kind === "permission" ? " cautionary" : ""}`;
+  b.dataset.s = ev.session;
+  b.innerHTML = "<b></b><span></span>";
+  $("b", b).textContent = `${ev.session}: ${what}`;
+  $("span", b).textContent = ev.message || "";
+  b.addEventListener("click", () => { b.remove(); place(ev.session); });
+  box.prepend(b);
+  while (box.children.length > 4) box.lastElementChild.remove();
+  setTimeout(() => b.remove(), 8000);
+}
+
+function renderNotifySwitch() {
+  $("#desk-notify").setAttribute("aria-checked", String(localStorage.getItem("winNotify") === "1"));
+}
+
+const THEME_NAMES = { system: "System", light: "Light", dark: "Dark" };
+function renderTheme() { $("#desk-theme-val").textContent = THEME_NAMES[themePref()]; }
+let lastLightTheme = lightTheme();
+window.addEventListener("themechange", () => {
+  renderTheme();
+  if (lastLightTheme === lightTheme()) return;
+  lastLightTheme = lightTheme();
+  const appearance = terminalAppearance();
+  for (const s of [M, SUBV, ...desk.panes.map((p) => p.s)]) {
+    if (s.term) s.term.options = appearance;
+  }
+  if (readerCapture) renderReader(readerAtBottom());
+});
+$("#desk-theme").addEventListener("click", cycleTheme);
+renderTheme();
+
+$("#desk-notify").addEventListener("click", async () => {
+  if (localStorage.getItem("winNotify") === "1") { localStorage.setItem("winNotify", "0"); renderNotifySwitch(); return; }
+  if (!window.Notification) { toast("This browser has no notifications", "cautionary"); return; }
+  const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+  if (perm === "granted") localStorage.setItem("winNotify", "1");
+  else toast("Notifications are blocked for this site", "cautionary", 4000);
+  renderNotifySwitch();
+});
+
+/* sidebar (desktop) and the phone home list */
+function onListClick(e) {
+  const b = e.target.closest("[data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past]");
+  if (b) {
+    if (b.dataset.new) openNewSession(b.dataset.new);
+    else if (b.dataset.fold) {
+      const saved = loadJSON("deskFolders", {}), g = deskGroups().find((x) => x.cwd === b.dataset.fold);
+      saved[b.dataset.fold] = !(g ? folderOpen(g) : true);
+      localStorage.setItem("deskFolders", JSON.stringify(saved));
+      renderDesk();
+    }
+    else if (b.dataset.toggle) {
+      const cwd = b.dataset.toggle;
+      desk.pastOpen.has(cwd) ? desk.pastOpen.delete(cwd) : desk.pastOpen.add(cwd);
+      renderDesk();
+    } else if (b.dataset.morePast) morePast(b.dataset.morePast);
+    else {
+      const key = b.dataset.past || b.dataset.renamePast;
+      const e2 = desk.history.flatMap((f) => f.items).find((x) => conversationKey(x) === key);
+      if (e2 && b.dataset.renamePast) startRename(null, e2, b.previousElementSibling, b);
+      else if (e2) desk.on ? placePast(e2) : openSubView(null, e2);
+    }
+    return;
+  }
+  const row = e.target.closest(".ds");
+  if (!row) return;
+  if (e.target.closest("[data-rename]")) startRename(row.dataset.name, null, $(".ds-main", row), e.target.closest("[data-rename]"));
+  else if (e.target.closest("[data-more]")) sessionMenu(row.dataset.name);
+  else if (e.target.closest("[data-open]")) openSession(row.dataset.name);
+}
+$("#desk-sessions").addEventListener("click", onListClick);
+$("#sessions").addEventListener("click", onListClick);
+$("#desk-sessions").addEventListener("dragstart", (e) => {
+  const head = e.target.closest?.(".dg-head");
+  if (head) { // a folder header: reorder folders (panes ignore this type)
+    e.dataTransfer.setData(FOLDER_MIME, head.parentElement.dataset.dir);
+    e.dataTransfer.effectAllowed = "move";
+    return;
+  }
+  const row = e.target.closest?.(".ds");
+  if (!row) return;
+  e.dataTransfer.setData(SESSION_MIME, row.dataset.name);
+  e.dataTransfer.effectAllowed = "move";
+});
+// drop on a folder: above it in its top half, below it in its bottom half
+const folderAt = (dg, y) => { if (!dg) return null; const r = dg.getBoundingClientRect(); return { dg, after: y > r.top + r.height / 2 }; };
+const folderDrop = (e) => folderAt([...(e.dataTransfer?.types || [])].includes(FOLDER_MIME) && e.target.closest?.(".dg"), e.clientY);
+const clearFolderMarks = () => document.querySelectorAll(".dg.drop-before, .dg.drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
+const markFolder = (t) => { clearFolderMarks(); t.dg.classList.add(t.after ? "drop-after" : "drop-before"); };
+// save the folder order with `from` moved above / below `to` ("deskOrder")
+function moveFolder(from, to, after) {
+  if (from === to) return;
+  const order = deskGroups().map((g) => g.cwd).filter((c) => c !== from);
+  order.splice(order.indexOf(to) + (after ? 1 : 0), 0, from);
+  localStorage.setItem("deskOrder", JSON.stringify(order));
+  renderDesk();
+}
+$("#desk-sessions").addEventListener("dragover", (e) => {
+  const t = folderDrop(e);
+  if (!t) return;
+  e.preventDefault();
+  markFolder(t);
+});
+$("#desk-sessions").addEventListener("dragleave", (e) => { if (!$("#desk-sessions").contains(e.relatedTarget)) clearFolderMarks(); });
+$("#desk-sessions").addEventListener("drop", (e) => {
+  const t = folderDrop(e);
+  clearFolderMarks();
+  if (!t) return;
+  e.preventDefault();
+  moveFolder(e.dataTransfer.getData(FOLDER_MIME), t.dg.dataset.dir, t.after);
+});
+document.addEventListener("dragend", clearFolderMarks);
+
+/* phone: hold a folder header ~400 ms, then drag it up/down (HTML5 drag-and-drop doesn't fire on touch).
+   Moving before the hold ends is a scroll: the drag is dropped and the browser scrolls as usual. */
+const homeList = $("#sessions");
+const endHold = () => {
+  const d = desk.drag;
+  if (!d) return;
+  clearTimeout(d.timer);
+  d.dg.classList.remove("lifting");
+  clearFolderMarks();
+  desk.drag = null;
+  if (d.on) renderDesk(); // re-renders were held off while dragging
+};
+homeList.addEventListener("pointerdown", (e) => {
+  const head = e.target.closest(".dg-head");
+  if (!head || e.button > 0 || desk.editing) return;
+  endHold();
+  const d = desk.drag = { dg: head.parentElement, from: head.parentElement.dataset.dir, id: e.pointerId, x: e.clientX, y: e.clientY, on: false, to: null };
+  d.timer = setTimeout(() => { d.on = true; d.dg.classList.add("lifting"); buzz(); }, 400);
+});
+homeList.addEventListener("pointermove", (e) => {
+  const d = desk.drag;
+  if (!d || e.pointerId !== d.id) return;
+  if (!d.on) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) endHold(); return; }
+  const main = homeList.closest("main"), r = main.getBoundingClientRect();
+  if (e.clientY < r.top + 48) main.scrollBy(0, -12); else if (e.clientY > r.bottom - 48) main.scrollBy(0, 12);
+  d.to = folderAt(document.elementFromPoint(e.clientX, e.clientY)?.closest("#sessions .dg"), e.clientY);
+  if (d.to) markFolder(d.to); else clearFolderMarks();
+});
+homeList.addEventListener("pointerup", (e) => {
+  const d = desk.drag;
+  if (!d || e.pointerId !== d.id) return;
+  if (d.on) { desk.dropAt = Date.now(); if (d.to) moveFolder(d.from, d.to.dg.dataset.dir, d.to.after); }
+  endHold();
+});
+homeList.addEventListener("pointercancel", endHold);
+// once lifted, the finger drags the folder instead of scrolling the page (needs a non-passive listener)
+homeList.addEventListener("touchmove", (e) => { if (desk.drag?.on) e.preventDefault(); }, { passive: false });
+homeList.addEventListener("contextmenu", (e) => { if (e.target.closest(".dg-head")) e.preventDefault(); });
+// the click right after a drop must not fold the folder or open a row
+homeList.addEventListener("click", (e) => { if (Date.now() - (desk.dropAt || 0) < 500) { e.stopPropagation(); e.preventDefault(); } }, true);
+$("#desk-presets").addEventListener("click", (e) => { const b = e.target.closest("[data-preset]"); if (b) setPreset(+b.dataset.preset); });
+$("#desk-new").addEventListener("click", openNewSession);
+/* sidebar width: drag its right edge; double-click resets */
+{
+  const side = $(".desk-side"), grip = $("#desk-grip");
+  const setW = (w) => { if (w) side.style.width = `${Math.min(Math.max(w, 200), 640)}px`; else side.style.width = ""; };
+  setW(+localStorage.getItem("sideW") || 0);
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, w0 = side.offsetWidth;
+    const move = (ev) => setW(w0 + ev.clientX - x0);
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", () => {
+      grip.removeEventListener("pointermove", move);
+      localStorage.setItem("sideW", String(side.offsetWidth));
+    }, { once: true });
+  });
+  grip.addEventListener("dblclick", () => { setW(0); localStorage.removeItem("sideW"); });
+}
+$("#desk-refresh").addEventListener("click", () => { loadSessions(); loadHistory(); loadAccounts(); loadUsage(); });
+// a file dropped outside a pane must not navigate away
+for (const t of ["dragover", "drop"]) document.addEventListener(t, (e) => { if (desk.on && dragKind(e) === "files") e.preventDefault(); });
+
+/* shortcuts: capture phase, so a focused terminal doesn't eat them */
+window.addEventListener("keydown", (e) => {
+  if (!desk.on || $("dialog[open]") || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const n = /^Digit([1-4])$/.exec(e.code);
+  if (n) focusPane(+n[1] - 1, true);
+  else if (e.code === "KeyL" && !WIN) setPreset(PRESETS[(PRESETS.indexOf(desk.preset) + 1) % PRESETS.length]);
+  else if (e.code === "KeyT") {
+    const p = desk.panes[desk.focused];
+    if (p.s.name) setPaneMode(p, p.s.mode === "chat" ? "term" : "chat");
+  } else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
+function applyDeskMode() {
+  const on = deskMQ.matches;
+  if (on === desk.on) return;
+  desk.on = on;
+  document.body.classList.toggle("desktop", on);
+  document.body.classList.toggle("popped", !!WIN); // a popped-out window shows just its one pane
+  if (on) {
+    M.disconnect();
+    state.current = null;
+    closeSheet(true);
+    if (!$("#sub-view").hidden) closeSubView();
+    if (!desk.built) { buildDesk(); desk.built = true; }
+    renderNotifySwitch();
+    desk.html = "";
+    setPreset(desk.preset);
+    startEvents();
+    loadSessions();
+    loadHistory();
+    loadUsage();
+  } else {
+    desk.panes.forEach((p) => p.s.disconnect());
+    if (desk.es) { desk.es.close(); desk.es = null; }
+    route();
+  }
+}
+
 /* ------------------------------------------------------------ boot */
 const shared = handleShare();
+renderCoachState();
+offerSetup = !WIN && !shared && (location.hash === "" || location.hash === "#/")
+  && !localStorage.getItem(SETUP_KEY) && !SETUP_SETTINGS.some((key) => localStorage.getItem(key) !== null);
+deskMQ.addEventListener("change", applyDeskMode);
+applyDeskMode();
 route();
 loadAccounts();
 if (shared) pickSessionForShare();

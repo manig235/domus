@@ -1,0 +1,30 @@
+❯ Use AskUserQuestion with ONE question "Pick snacks", multiSelect true, options
+  Chips, Nuts. Then echo my answer.
+
+● Answered Claude's questions:
+  ⎿  · Pick snacks → Nuts, kiwi
+
+● Your answer for "Pick snacks": Nuts, kiwi
+
+  Kiwi wasn't one of the options I offered (only Chips and Nuts), so it may have been
+  typed in as a custom answer. Tell me if you meant something else.
+
+  Ponytail check: I echoed the answer as the tool returned it. Not checked: whether
+  kiwi was intended. Risk: none beyond that.
+
+✻ Sautéed for 3s · done 8:50 AM
+
+❯ Use AskUserQuestion with ONE single-choice question "Pick a pet", options Cat, Dog.
+  Then echo my answer.
+
+──────────────────────────────────────────────────────────────────────────────────────
+  Ask · Pet
+
+  Pick a pet
+  ❯ 1. Cat
+       Cat
+    2. Dog
+       Dog
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

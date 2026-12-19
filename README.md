@@ -1,27 +1,249 @@
-# mobile-cc
+# Domus
 
-Start, attach to, and send images into tmux + Claude Code sessions from your phone.
-The UI is styled after Wanted Montage (montage.wanted.co.kr); token values come from `wanteddev/montage-web`.
+**Many agents. One home.**
 
-## How it runs
+Manage Claude Code, Codex, Gemini (Antigravity CLI) and shell sessions from one workspace.
+Open projects side by side, choose a profile for each session and pick up conversations
+from another device. Your sessions run in tmux on the machine you choose.
+
+![Domus showing two example coding sessions](docs/desktop.png)
+
+[See a sample conversation on mobile](docs/phone.png) · [First-run setup](docs/setup.png)
+
+## Try the beta on Linux
+
+Install tmux and [uv](https://docs.astral.sh/uv/). Domus needs Python 3.11 or later.
+Install the [v0.1.0 beta wheel](https://github.com/manig235/domus/releases/tag/v0.1.0) directly.
+
+```sh
+uv tool install https://github.com/manig235/domus/releases/download/v0.1.0/domus_agents-0.1.0-py3-none-any.whl
+domus
+```
+
+The Python distribution is called `domus-agents`. The separate `domus` package on
+PyPI is unrelated. If you prefer a source checkout, run `uv run domus` in the repository.
+See [Security](SECURITY.md) before using remote access.
+
+The browser opens automatically. Choose **New shell session** in Setup to get started
+without an AI account. Run `domus doctor` to check which tools Domus can find.
+Use `--no-browser` to print the private link only. Opening that link grants terminal
+access as your operating system user until the server stops. Keep it private.
+Ctrl+C stops the web server. Existing tmux sessions stay on the machine.
+
+### Upgrading from mobile-cc
+
+The `mobile-cc` command still works. If you installed the old wheel with uv, run
+`uv tool uninstall mobile-cc` before installing the new wheel to avoid a command conflict.
+Existing tmux sessions, profile directories, cache paths and the systemd service keep
+their original names. If the service is already using port 8420, start the launcher with
+`domus --port 8421`. The launcher uses a dedicated `.localhost` address per installation
+and port. Browser settings saved at the former numeric address stay there.
+
+### Manage accounts from a phone or desktop
+
+Open **Manage accounts** on the home screen or in the desktop sidebar.
+
+1. Choose **Add profile**, select Codex or Gemini (Antigravity CLI), and give it a name such as Work.
+2. Open the profile's login terminal. Follow the CLI's instructions to sign in with
+   the intended account. Keep the terminal and any sign-in codes private.
+3. Open **New session**, choose the agent and select Work under **Account**.
+   Repeat with a second profile to use both accounts at once.
+
+Choosing the default account keeps your existing CLI setup. Named profiles have
+separate CLI settings and conversation storage. Codex uses a dedicated `CODEX_HOME`
+and Gemini runs `agy` with its own home directory. Both run as your operating system user
+and can access the same project files. The usage gauges show the default CLI accounts.
+Removing a profile from the list preserves its local credentials and conversations.
+It does not sign you out of the provider. Close login terminals when finished.
+
+#### Claude
+
+With a compatible cswap installation, run `domus accounts` for its interactive
+manager. In New session, choose Claude and then Auto or a numbered account by label.
+Auto follows cswap's directory mapping. Account data can take a minute to refresh.
+If no accounts are returned, Auto launches the native Claude CLI with its current login.
+Continuing a past Claude chat uses Auto.
+
+### Optional SSH
+
+Install the wheel and tmux on the remote Linux machine too. On your computer, run
+
+```sh
+domus --ssh user@workstation --port 8421
+```
+
+Open the printed private link locally. OpenSSH forwards the same free loopback port
+on both machines and starts a separate server on the remote host. SSH config aliases
+work too. Keep the command running. Use a distinct port per host and one tab per link.
+Files, accounts and sessions belong to the selected host.
+
+### Existing Tailscale service
+
+The following describes the separate source-based service for phones, notification hooks
+and Windows wrappers. Those integrations do not authenticate to the packaged launcher.
+Keep the service private and use a separate port if running both modes.
 
 - `server.py` (FastAPI) listens on `127.0.0.1:8420` only. It runs as the systemd user service `mobile-cc`.
 - `tailscale serve` publishes it at `https://<machine>.<tailnet>.ts.net/`, reachable from your tailnet only.
-- Every request goes through `tailscale whois`. Only devices logged in as the same Tailscale user as this PC get in.
-- New sessions run `cswap run [N]` inside `tmux new-session`. When Claude exits, the session drops to a login shell.
+- Proxied requests use Tailscale identity checks. Only devices logged in as the same Tailscale user as this PC get in.
+- Claude sessions run `claude` or `cswap run [N]` inside `tmux new-session`. When Claude exits, the session drops to a login shell.
 - Uploads (📎, pasted images, Android share sheet) are saved to `~/inbox/`, and their paths go into your message.
   Claude Code reads them as image attachments.
+
+## Codex and Gemini sessions
+
+`POST /api/sessions` with `account: "codex"` or `"gemini"` starts that CLI instead of Claude ("gemini" runs the
+Antigravity CLI, `agy`), and records it as the
+tmux option `@agent`; `GET /api/sessions` reports it as `agent` (older sessions: guessed from the running command).
+The chat view reads Codex rollouts (`~/.codex/sessions/`, newest `codex-tui` thread for the pane's folder) and
+agy conversations (SQLite, `~/.gemini/antigravity-cli/conversations/<id>.db`, read-only; the folder's conversation comes
+from agy's `cache/last_conversations.json`; past ones from `conversation_summaries.db`). Status and notifications:
+
+- Codex has no hooks for this. The server tails the rollout every 2 s (task started/complete/aborted) and watches
+  the tmux screen for Codex's approval prompt.
+- agy: not wired up yet (no status badge or notifications; the old Gemini CLI hook in `notify_hook.py` doesn't apply).
 
 ## Using it
 
 | Action | How |
 |---|---|
-| New session | "New session": pick a folder chip, a name, and an account (Claude auto, #1, #2, or a plain shell) |
+| New session | "New session": pick a folder, a name, an agent (Claude, Codex, Gemini or a plain shell), then Model and Effort chips ("Default" = no flag) |
+| Pick a folder | In "New session", browse folders under ~ below the folder field: tap to enter, the path bar to go up, ".hidden" shows dot folders, "+ New folder" makes one; the folder you are in is where the session starts |
 | Type | Use the composer at the bottom (Korean IME works). ↑ sends the text and presses Enter. **Hold ↑** to insert without Enter. An empty ↑ is just Enter |
 | Special keys | Key bar: Esc, ⇧Tab (mode switch), arrows, ⏎, Tab, ^C, 1/2/3 (permission prompts), /, ^O, ^R |
 | Scroll back | Swipe down on the terminal (tmux copy mode). Tap the pill, or type anything, to return |
-| Images | 📎, paste into the composer, or share from Gallery → "Claude tmux" (installed app only) |
+| Images | 📎, paste into the composer, or share from Gallery → "Domus" (installed app only) |
 | Copy text | ⋯ → Screen text |
+
+**Phone home.** The home screen has the desktop sidebar's parts: the AI usage gauges on top (every 60 s while home is
+open), then sessions grouped by folder (tap a folder to fold it; "New session" per folder; ✎ renames; ⋯ for options) with
+each folder's "Past conversations". A past conversation opens full-screen, read-only; "Continue" resumes it as a new
+session and opens it. To reorder folders, hold a folder header for a moment, then drag it up or down. Folder order and
+open/closed state are the same browser settings the desktop layout uses.
+
+**Choice prompts in Chat.** When a session is waiting on a numbered choice (Claude permission prompt or AskUserQuestion,
+Codex approval), the chat view (phone and desktop) shows each option as a button with its full text. The server reads
+it off the tmux screen on each chat poll (`screen_choices` in server.py, fixtures in `tests/screens/`). A button sends
+the option's number key (single choice picks it; multi-select toggles it, ☑/☐ shown from the screen); Submit/Next moves
+to that row with ↓ and presses Enter; "Type something" moves the cursor to that row and focuses the composer, so your
+message (+ Enter) fills it in. "See options" (terminal) and Esc stay as fallbacks. Unnumbered prompts (e.g. the folder
+trust prompt) get no buttons.
+
+**Subagents.** Above a session's chat (phone and desktop), a scrollable row of bubbles shows the subagents of the
+conversation it shows: task, Running (live dot) or Done, model · effort. A bubble stays 10 minutes after its subagent
+finishes. Claude: `~/.claude/projects/<proj>/<session id>/subagents/agent-<id>.meta.json` (+ `.jsonl`), nested ones too;
+running = no `finished`/`stoppedByUser` and written in the last 2 minutes. Codex: rollouts of the last two days whose
+`session_meta` says `thread_source: "subagent"` with this thread (or one of its subagents) as `parent_thread_id`;
+running = a `task_started` with no later `task_complete`/`turn_aborted`, written in the last 2 minutes. The list comes
+with each chat poll (`subagents` in `GET /api/sessions/{name}/chat`); `GET /api/subagents/{agent}/{id}/chat` reads one,
+read-only, and refreshes while it runs. Phone: tap a bubble for a full-screen read-only view.
+
+Sessions and past conversations whose folder is `/tmp` or under it are hidden from the app (`hidden_dir` in server.py);
+the tmux sessions themselves are untouched.
+
+## Desktop (Windows PWA)
+
+In a window at least 640px wide with a mouse, the same page becomes a desktop layout: sessions on the left, 1 / 2 / 2×2 panes on the right.
+Click a live session or past conversation to focus the pane already showing it. Opening a different conversation uses the
+focused pane if it is empty, then the first visible empty pane. If all visible panes are occupied, it replaces the focused pane.
+You can drag a live session onto a specific pane. Each pane has Chat and Terminal views and its own composer: Enter sends, Shift+Enter adds a line, pasted or dropped images upload and show as chips.
+Alt+1–4 focuses a pane, Alt+L cycles the layout, Alt+T switches Chat/Terminal, Esc in an empty composer sends Esc.
+"Done" and "needs approval" events show as in-app toasts; Windows notifications are off until you turn them on in the sidebar.
+The top of the sidebar shows AI usage (`GET /api/usage`, every 60 s): per agent a 5-hour and a weekly gauge, each with
+its reset time (orange at 80%+). Claude is the active cswap account; Codex is the newest `rate_limits` reading in
+`~/.codex/sessions` (a window whose reset time has passed shows 0%); Gemini is the "Gemini Models" group of
+`agy usage --json` (Antigravity login; asked at most every 2 minutes, uses no quota).
+The sidebar groups sessions by folder; each folder is a collapsible section (open/closed is remembered; folders with live sessions start open).
+Drag a folder header to reorder folders: that order is kept, and folders you never moved show on top, most recently active first.
+Rows and pane headers show the agent as an icon. In New session, pick Claude, Codex, Gemini or Shell by icon. Model chips for every agent but Shell ("Default" passes no flag; others become
+`--model` for Claude and agy, `-m` for codex; the list is fixed in `MODELS` in server.py and app.js) and Effort chips
+(`--effort X` for Claude and agy, `-c model_reasoning_effort=X` for Codex; `EFFORTS`; agy warns and picks another model when
+the chosen one lacks that effort). A running Claude or Codex pane has model and effort
+selects (`POST /api/sessions/{name}/model` with `model` and/or `effort`): the server opens the CLI's own picker (`/model`, and
+`/effort` for Claude), moves to the row it reads off the screen and picks "this session only" (`s`), so your saved defaults
+don't change (typing `/model X` would save a new default). If the picker doesn't open (busy, another prompt) you get an error
+and nothing changes. Gemini (agy) panes show their start model and effort.
+Subagent bubbles: nothing opens by itself. Click a bubble to open the subagent read-only in another pane (an empty one,
+else the one talked in longest ago; never its parent's pane; 1-pane: in that pane), or drag it onto any pane. The pane shows its task, model · effort and Running/Done,
+and stays when it's done until you close or replace it.
+Each folder has "New session" and a "Past conversations" list
+(Claude transcripts and Codex CLI/Desktop threads, `GET /api/history`). A past conversation opens read-only.
+"Continue" starts a new tmux session that resumes it (`claude --resume <id>` directly or through cswap for Claude, `codex resume <id>` for Codex).
+The ✎ button on a sidebar row or pane header renames in place (Enter saves, Esc cancels): a live session gets a new tmux
+name (`POST /api/sessions/{name}/rename`); a past conversation gets a title kept only in this app
+(`POST /api/history/{agent}/{id}/title`, stored in `~/.cache/mobile-cc/titles.json`; an empty title brings back the automatic one).
+The layout is saved in the browser.
+
+## Windows PC
+
+Claude Code, Codex and agy running on your Windows PC show up in a "Windows PC" group (sidebar and phone home).
+
+- **`wm claude` / `wm codex` / `wm agy`** (any args after it go to the CLI) runs the CLI in that console window as usual,
+  and also as a live session here (`win-<folder>-<n>`): Terminal + Chat views, and you can type into it. The Windows
+  console decides the terminal size; a browser shows that size as is. ⋯ → End session ends the CLI there.
+  Rename, model/effort switching, choice buttons and the phone's Reader view aren't available for these.
+  Sessions started without `wm` aren't live here, but their conversations still show up (view-only) via `wm sync`.
+- **`wm sync`** uploads the CLIs' transcripts (`%USERPROFILE%\.claude\projects`, `.codex\sessions`,
+  `.gemini\antigravity-cli` conversations; changed in the last 60 days; a live agy db is copied with SQLite's backup)
+  into `~/.cache/mobile-cc/windows/` here. That feeds the Chat view of `wm` sessions and the group's "Past conversations"
+  (read-only; to continue one, run e.g. `wm claude --resume <id>` on Windows).
+
+Setup on Windows:
+
+1. Install Python 3.12+ (python.org, tick "Add to PATH"), then `pip install pywinpty websockets`.
+2. Copy `windows\wm.py` and `windows\wm.cmd` into a folder on your PATH (e.g. `%USERPROFILE%\bin`).
+3. Set `WM_SERVER` to your own Tailscale service before starting the uploader. In PowerShell,
+   run `setx WM_SERVER "https://<machine>.<tailnet>.ts.net"` with your actual hostname
+   and open a new terminal. This destination receives private conversations and live terminal access.
+4. Optionally start the uploader at login (no window):
+   `schtasks /create /tn "wm sync" /sc onlogon /tr "pythonw %USERPROFILE%\bin\wm.py sync"`
+   (or put a shortcut to `pythonw.exe %USERPROFILE%\bin\wm.py sync` in `shell:startup`).
+
+The Windows PC passes the same check as a browser: `tailscale serve` hands over the caller's tailnet address and the
+server asks `tailscale whois` whose device it is, so it must be logged in to Tailscale as you (not a tagged device).
+Anyone who can use this app can type into those Windows sessions, same as with the tmux ones here.
+Server side: `WS /api/remote` (the wrapper), `POST /api/windows/upload?path=&offset=&mtime=` (only the CLIs' transcript
+folders and file types, 256 MB cap; `offset` appends to a growing `.jsonl`), `GET /api/windows/files`.
+Tests: `.venv/bin/python tests/check_windows.py` (runs the server, `wm`'s link and uploader on Linux with a plain pty).
+
+## Language Coach
+
+Choose **Setup → Coach settings** on first launch or open **Language Coach** later
+from the desktop sidebar or phone menu. New browsers start with coaching off.
+Browsers that already enabled English feedback keep their previous settings.
+
+Choose a native language, concise or detailed feedback, and whether to translate
+messages into English. You can choose a model or leave it at the provider default.
+The coach runs independently of the coding agent and the session's account.
+
+| Provider | What the Domus host needs |
+|---|---|
+| Claude | A signed-in Claude CLI. The default model is Haiku. |
+| Codex | A signed-in Codex CLI with ephemeral, read-only execution support. |
+| Gemini | A `GEMINI_API_KEY` in the Domus server environment. The coach uses the Gemini API independently of `agy`. |
+
+Turning the coach on allows Domus to send up to five recent user messages per live chat
+to the selected provider, including text you wrote before turning it on. Reviews can
+incur charges. The coach skips shell input prefixed with `! ` and removes standalone
+absolute paths. Other text, including code, can still be sent. Past chats only display
+cached feedback. Changing providers, models or language preferences can trigger fresh reviews.
+
+### Local grammar reports
+
+Enable **Save grammar errors to a study folder** and choose a folder under the home
+directory on the Domus host. For SSH sessions this is the remote machine.
+The default is `~/EnglishStudy`. The first correction creates two files.
+
+- `YYYY-MM-DD.md` contains the day's messages, corrections and explanations.
+- `error-log.jsonl` contains one structured record per reviewed message with errors,
+  including the date, reviewed text and corrections.
+
+Translations and correct messages do not generate report entries. Saving the same
+review to a new folder reuses the cached result. If a write fails, fix the folder
+and save the settings again. Turning off reports preserves existing files and keeps
+the feedback cache at `~/.cache/mobile-cc/feedback.json`. Preferences are stored under
+`~/.config/domus/coaches/` and selected per browser. The server honors the XDG cache
+and configuration directories.
 
 ## Ops
 
@@ -33,7 +255,7 @@ tailscale serve --https=443 off          # unpublish
 ```
 
 Restarting the service never kills tmux sessions (`KillMode=process`).
-Environment overrides: `MOBILE_CC_PORT`, `MOBILE_CC_HOST`, `MOBILE_CC_INBOX`.
+Use `MOBILE_CC_PORT` to change the port and `MOBILE_CC_INBOX` to change the upload folder. The source service accepts only loopback addresses for `MOBILE_CC_HOST`.
 
 ## Android app
 
@@ -44,4 +266,14 @@ echo 'https://<machine>.<tailnet>.ts.net' > android/server.url   # gitignored
 android/build.sh   # needs ~/Android/Sdk (build-tools 35, platform 35) and a JDK 17
 ```
 
+The build prompts for a signing password or reads `DOMUS_KEYSTORE_PASSWORD`. Use a
+private password for new builds. If upgrading, use the password for your existing key.
 The first build creates `android/release.keystore`. Keep it: later builds must be signed with the same key to install over the app.
+
+
+## Third-party assets
+
+The UI draws on Wanted Montage. The distribution includes notices for
+[xterm.js 5.5.0](static/vendor/licenses/xterm.txt),
+[FitAddon 0.10.0](static/vendor/licenses/addon-fit.txt) and
+[D2Coding 1.3.2](static/vendor/licenses/D2Coding.txt).

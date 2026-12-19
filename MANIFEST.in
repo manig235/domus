@@ -1,0 +1,20 @@
+global-exclude *
+include docs/desktop.png docs/phone.png docs/setup.png
+include LICENSE MANIFEST.in PYPI.md README.md SECURITY.md _build.py launcher.py notify_hook.py pyproject.toml server.py uv.lock
+include static/app.css static/app.js static/icon-192.png static/icon-512.png static/icon-maskable-512.png
+include static/icon.svg static/index.html static/manifest.webmanifest static/sw.js
+include static/vendor/addon-fit.js static/vendor/xterm.css static/vendor/xterm.js
+include static/vendor/fonts/d2coding-bold.woff2 static/vendor/fonts/d2coding.woff2
+include static/vendor/licenses/D2Coding.txt static/vendor/licenses/addon-fit.txt static/vendor/licenses/xterm.txt
+include tests/check_chat.py tests/check_feedback.py tests/check_packaging.py
+include tests/check_coach_model.py tests/check_coach_flow.py
+include tests/check_profiles.py tests/check_release.py tests/check_windows.py
+include tests/screens/claude-ask-multi-checked.txt tests/screens/claude-ask-multi-lone.txt
+include tests/screens/claude-ask-multi-onsubmit.txt tests/screens/claude-ask-multi-typing.txt
+include tests/screens/claude-ask-multi.txt tests/screens/claude-ask-review.txt
+include tests/screens/claude-ask-single-lone.txt tests/screens/claude-ask-single.txt
+include tests/screens/claude-ask-tabs-long.txt tests/screens/claude-permission.txt
+include tests/screens/claude-trust.txt tests/screens/codex-approval.txt
+include windows/wm.cmd windows/wm.py
+include domus_agents.egg-info/PKG-INFO domus_agents.egg-info/SOURCES.txt domus_agents.egg-info/dependency_links.txt
+include domus_agents.egg-info/entry_points.txt domus_agents.egg-info/requires.txt domus_agents.egg-info/top_level.txt

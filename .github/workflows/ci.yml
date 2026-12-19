@@ -1,0 +1,108 @@
+name: Python CI
+
+on: [push, pull_request, workflow_call]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      TERM: xterm-256color
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          version: '0.13.10'
+      - name: Install tmux on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+      - name: Install tmux on macOS
+        if: runner.os == 'macOS'
+        run: command -v tmux || brew install tmux
+      - name: Run checkout tests
+        run: |
+          uv sync --locked
+          uv run --locked --no-sync domus --help
+          for test in chat feedback coach_model coach_flow profiles windows; do
+            uv run --locked --no-sync python "tests/check_${test}.py"
+          done
+      - name: Build and check distributions
+        run: |
+          uv build --no-sources --out-dir dist
+          uv run --locked --no-sync python tests/check_packaging.py dist/domus_agents-*.tar.gz dist/domus_agents-*.whl
+      - name: Smoke-test the installed wheel
+        run: |
+          wheel_env="$RUNNER_TEMP/domus-wheel"
+          UV_PROJECT_ENVIRONMENT="$wheel_env" uv sync --locked --no-install-project
+          uv pip install --python "$wheel_env/bin/python" --no-deps dist/domus_agents-*.whl
+          cd "$RUNNER_TEMP"
+          PATH="$wheel_env/bin:$PATH" "$wheel_env/bin/python" "$GITHUB_WORKSPACE/tests/check_release.py"
+      - name: Upload the tested distributions
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: domus-agents-dist
+          path: |
+            dist/domus_agents-*.tar.gz
+            dist/domus_agents-*.whl
+          if-no-files-found: error
+          overwrite: true
+
+  windows-helper:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.13'
+          version: '0.13.10'
+          activate-environment: true
+          no-project: true
+      - name: Install the Windows helper dependencies
+        run: uv pip install pywinpty websockets
+      - name: Check the Windows command wrapper
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $output = & .\windows\wm.cmd | Out-String
+          if ($LASTEXITCODE -ne 2 -or $output -notmatch 'wm claude') {
+            throw "The Windows wrapper did not display its usage. Output: $output"
+          }
+          exit 0
+      - name: Smoke-test the Windows pseudo-console
+        timeout-minutes: 1
+        run: |
+          @'
+          import sys
+
+          sys.path.insert(0, "windows")
+          from wm import Pty
+
+          terminal = Pty([sys.executable, "-u", "-c", "print('domus-wm-ready'); input()"], 100, 30)
+          try:
+              output = b""
+              while b"domus-wm-ready" not in output:
+                  chunk = terminal.read()
+                  assert chunk, f"Unexpected console output: {output!r}"
+                  output += chunk
+          finally:
+              terminal.kill()
+          '@ | python -

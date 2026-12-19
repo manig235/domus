@@ -1,0 +1,30 @@
+
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   /tmp/claude-1000/s/720003653513/scratchpad/q
+
+
+❯ Use the AskUserQuestion tool once with 4 questions (single-select, 2 short options  
+  each, headers Q1-Q4, long question texts of about 25 words each). Then stop.        
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────
+  Ask  Q1   Q2   Q3   Q4   Submit
+
+  │ When you start a new task, should I interview you first to pin down requirements
+  │ and design decisions, or go ahead with my own reasonable assumptions and list
+  │ them afterward for you to correct later on?
+  ❯ 1. Interview first
+       I ask clarifying questions before touching anything, so the decisions are
+       settled up front.                                                             
+    2. Assume and proceed                                                            
+       I make sensible assumptions, do the work, and list my choices at the end for   
+       you to review.                                                                 
+    3. Type something else                                                    
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel  

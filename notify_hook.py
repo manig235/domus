@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Claude Code hook -> mobile-cc /api/notify.
+"""Claude Code / Gemini CLI hook -> mobile-cc /api/notify.
 
-Stop / Notification(permission) -> phone notification + dashboard status;
-UserPromptSubmit / PostToolUse -> dashboard "running" only (no notification).
+Stop, AfterAgent / Notification(permission) -> phone notification + dashboard status;
+UserPromptSubmit, PostToolUse, BeforeAgent -> dashboard "running" only (no notification).
 
-Only fires inside tmux. Configured in ~/.claude/settings.json; never blocks Claude.
+Only fires inside tmux. Configured in ~/.claude/settings.json and ~/.gemini/settings.json;
+prints nothing and never blocks the agent.
 """
 import json
 import os
@@ -40,6 +41,32 @@ def last_assistant_text(path: str) -> str:
     return ""
 
 
+def last_gemini_text(path: str) -> str:
+    """Last reply in a Gemini chat file (.jsonl records, or an older single-object .json)."""
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    try:
+        recs = json.loads(raw).get("messages") or [] if path.endswith(".json") else []
+    except (ValueError, AttributeError):
+        recs = []
+    for line in raw.splitlines() if not recs else []:
+        try:
+            recs.append(json.loads(line))
+        except ValueError:
+            continue
+    for rec in reversed(recs):
+        if isinstance(rec, dict) and rec.get("type") == "gemini":
+            content = rec.get("content")
+            if isinstance(content, list):
+                content = "\n".join(p.get("text", "") for p in content if isinstance(p, dict))
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+    return ""
+
+
 def main() -> None:
     if not os.environ.get("TMUX"):
         return
@@ -53,15 +80,22 @@ def main() -> None:
             return
         kind = "stop"
         message = data.get("last_assistant_message") or last_assistant_text(data.get("transcript_path", ""))
+    elif event == "AfterAgent":  # Gemini CLI
+        if data.get("stop_hook_active"):
+            return
+        kind = "stop"
+        message = data.get("prompt_response") or last_gemini_text(data.get("transcript_path", ""))
     elif event == "Notification":
         ntype = data.get("notification_type", "")
         message = data.get("message", "")
-        if ntype and ntype != "permission_prompt":
+        if ntype and ntype not in ("permission_prompt", "ToolPermission"):  # Claude, Gemini
             return
         if not ntype and "permission" not in message.lower():
             return  # e.g. the 60s "waiting for your input" reminder (Stop already covered it)
         kind = "permission"
-    elif event in ("UserPromptSubmit", "PostToolUse"):
+    elif event == "SessionStart":  # new session or /clear: tells the server the new transcript at once
+        kind, message = "idle", ""
+    elif event in ("UserPromptSubmit", "PostToolUse", "BeforeAgent"):
         kind, message = "running", ""
     else:
         return

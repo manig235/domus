@@ -1,0 +1,30 @@
+
+● Answered Claude's questions:
+  ⎿  · Pick a color → Green
+     · Pick fruits → Apple, Cherry
+
+● Your answers:
+  - Pick a color: Green
+  - Pick fruits: Apple, Cherry
+
+  Ponytail check: I did not verify the answers beyond what the tool returned. The only
+  risk is that the option descriptions I added match the labels, not anything you
+  wrote.
+
+✻ Churned for 2s · done 8:50 AM
+
+❯ Use AskUserQuestion with ONE question "Pick snacks", multiSelect true, options
+  Chips, Nuts. Then echo my answer.
+
+──────────────────────────────────────────────────────────────────────────────────────
+  Ask · Snacks
+
+  Pick snacks
+  ❯ 1. [ ] Chips
+           Chips
+    2. [ ] Nuts
+           Nuts
+    3. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

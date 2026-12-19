@@ -1,7 +1,7 @@
 {
-  "name": "mobile-cc",
-  "short_name": "Claude tmux",
-  "description": "Start and drive tmux + Claude Code sessions on your own machine",
+  "name": "Domus",
+  "short_name": "Domus",
+  "description": "Manage Claude Code, Codex, Gemini and shell sessions on your own machine",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

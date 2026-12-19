@@ -9,7 +9,7 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
-  <application android:label="Claude tmux" android:icon="@mipmap/ic_launcher"
+  <application android:label="Domus" android:icon="@mipmap/ic_launcher"
       android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
     <activity android:name=".MainActivity" android:exported="true"
         android:launchMode="singleTask"

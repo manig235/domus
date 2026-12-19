@@ -1,5 +1,5 @@
 [Unit]
-Description=mobile-cc: tmux + Claude Code sessions from your phone (via tailscale serve)
+Description=Domus: coding agents and tmux sessions via Tailscale
 After=network-online.target
 
 [Service]

@@ -1,0 +1,30 @@
+
+❯ Run the bash command: date > /tmp/zzopts/now.txt   (just run it, nothing else)
+
+  Ran 1 shell command
+
+● The command ran and wrote the current date to /tmp/zzopts/now.txt.
+
+  Ponytail check: nothing skipped or unchecked. The only risk is that /tmp/zzopts must
+  already exist; the command reported no error, so it did.
+
+✻ Sautéed for 2s · done 8:49 AM
+
+❯ Use the AskUserQuestion tool once with exactly two questions: Q1 "Pick a color"
+  single-choice with options Red, Green, Blue. Q2 "Pick fruits" with multiSelect
+  true, options Apple, Banana, Cherry. Then just echo my answers.
+
+──────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color ✔   Fruits   Submit
+
+  Pick fruits
+  ❯ 1. [ ] Apple
+           Apple
+    2. [ ] Banana
+           Banana
+    3. [ ] Cherry
+           Cherry
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

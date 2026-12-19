@@ -3,12 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0f0f10" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f7f8">
+  <script>
+    // Theme: localStorage "theme" = light | dark | absent (System). Runs before paint so there is no flash.
+    (() => {
+      const mq = matchMedia("(prefers-color-scheme: dark)");
+      const apply = () => {
+        const t = localStorage.getItem("theme") || (mq.matches ? "dark" : "light");
+        document.documentElement.dataset.theme = t;
+        document.querySelector('meta[name="theme-color"]').content = t === "dark" ? "#0f0f10" : "#f7f7f8";
+        dispatchEvent(new Event("themechange"));
+      };
+      window.themePref = () => localStorage.getItem("theme") || "system";
+      window.cycleTheme = () => {
+        const next = { system: "light", light: "dark", dark: "system" }[themePref()];
+        next === "system" ? localStorage.removeItem("theme") : localStorage.setItem("theme", next);
+        apply();
+      };
+      mq.addEventListener("change", apply);
+      addEventListener("storage", (e) => (e.key === "theme" || e.key === null) && apply());  // popped-out windows follow
+      apply();
+    })();
+  </script>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>mobile-cc</title>
+  <meta name="apple-mobile-web-app-title" content="Domus">
+  <title>Domus</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -21,15 +42,18 @@
 <!-- Sessions -->
 <section class="view" id="view-home">
   <header class="topnav">
-    <div class="title"><h1 class="t-title3">Sessions</h1></div>
+    <div class="title"><h1 class="wordmark"><img src="icon.svg" width="30" height="30" alt="">Domus</h1></div>
+    <button type="button" class="icon-btn" id="btn-setup" aria-label="Setup" title="Setup" aria-haspopup="dialog"></button>
+    <button type="button" class="icon-btn" id="btn-accounts" aria-label="Manage accounts" title="Manage accounts"></button>
     <button class="icon-btn" id="btn-files" aria-label="Shared files"></button>
     <button class="icon-btn" id="btn-refresh" aria-label="Refresh"></button>
   </header>
   <main>
+    <div class="desk-usage" id="home-usage" hidden></div>
     <div class="section-label t-label2" id="accounts-label" hidden>Claude accounts · cswap</div>
     <div class="list" id="accounts" hidden></div>
     <div class="section-label t-label2">tmux sessions</div>
-    <div id="sessions"></div>
+    <div class="desk-list" id="sessions"></div>
   </main>
   <footer class="action-area">
     <button class="btn lg solid primary block" id="btn-new"></button>
@@ -58,7 +82,7 @@
   <header class="topnav normal">
     <button class="icon-btn" id="btn-back" aria-label="Back to sessions"></button>
     <div class="title">
-      <span class="main t-headline2" id="term-title"></span>
+      <div class="session-heading"><span class="main t-headline2" id="term-title"></span><span id="term-profile"></span></div>
       <span class="sub t-caption1" id="term-sub"></span>
     </div>
     <button class="icon-btn" id="btn-view" aria-label="Switch to reader view"></button>
@@ -69,9 +93,9 @@
   <div id="term-wrap">
     <div id="term"></div>
     <div id="reader" hidden></div>
-    <div id="chat" hidden><div id="chat-list"></div><div id="chat-foot"></div></div>
+    <div id="chat" class="chat" hidden><div class="subs" hidden></div><div id="chat-list" class="chat-list"></div><div id="chat-foot" class="chat-foot"></div></div>
     <button id="reader-bottom" hidden aria-label="Jump to latest"></button>
-    <button id="term-status"><span class="dot"></span><span id="term-status-text"></span></button>
+    <button id="term-status" class="term-status"><span class="dot"></span><span id="term-status-text"></span></button>
   </div>
   <div class="steer" id="steer" hidden>
     <span class="t-caption1">Claude is working · Enter queues your message</span>
@@ -81,11 +105,53 @@
   <div class="composer">
     <button class="icon-btn" id="btn-attach" aria-label="Attach image or file"></button>
     <div class="field-dark">
-      <textarea id="compose" rows="1" placeholder="Message Claude…" enterkeyhint="send" autocomplete="off" autocapitalize="sentences"></textarea>
+      <textarea id="compose" rows="1" placeholder="Message…" enterkeyhint="send" autocomplete="off" autocapitalize="sentences"></textarea>
     </div>
     <button class="icon-btn solid" id="btn-send" aria-label="Send (hold to insert without Enter)"></button>
   </div>
   <input type="file" id="file-input" accept="image/*,application/pdf,text/*,.md,.json,.csv,.log" multiple hidden>
+</section>
+
+<!-- Desktop (wide window + mouse): sidebar + panes, built by app.js -->
+<div id="desk">
+  <aside class="desk-side" aria-label="Sessions">
+    <header class="desk-head">
+      <h1 class="wordmark"><img src="icon.svg" width="24" height="24" alt="">Domus</h1>
+      <button type="button" class="icon-btn" id="desk-accounts" aria-label="Manage accounts" title="Manage accounts"></button>
+      <button class="icon-btn" id="desk-refresh" aria-label="Refresh sessions"></button>
+    </header>
+    <div class="desk-usage" id="desk-usage" hidden></div>
+    <div class="seg desk-presets" id="desk-presets" role="group" aria-label="Layout (Alt+L)">
+      <button type="button" data-preset="1" aria-label="One pane">1</button>
+      <button type="button" data-preset="2" aria-label="Two panes side by side">2</button>
+      <button type="button" data-preset="4" aria-label="Four panes, two by two">2×2</button>
+    </div>
+    <div class="desk-list" id="desk-sessions"></div>
+    <footer class="desk-foot">
+      <button class="btn md solid primary block" id="desk-new"></button>
+      <button type="button" class="switch-row" id="desk-notify" role="switch" aria-checked="false"><span>Windows notifications</span><i aria-hidden="true"></i></button>
+      <button type="button" class="switch-row" id="desk-theme"><span>Theme</span><b class="t-caption1" id="desk-theme-val"></b></button>
+      <button type="button" class="switch-row coach-link" id="desk-fb" aria-haspopup="dialog"><span>Language Coach</span><b class="t-caption1" id="desk-coach-status">Off</b></button>
+      <button type="button" class="switch-row" id="desk-setup" aria-haspopup="dialog"><span>Setup</span></button>
+      <div class="t-caption1 desk-keys">Alt+1–4 pane · Alt+L layout · Alt+T chat/terminal · Esc in an empty box sends Esc</div>
+    </footer>
+  </aside>
+  <div class="desk-grip" id="desk-grip" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag to resize · double-click to reset"></div>
+  <main class="desk-grid" id="desk-grid" data-n="1"></main>
+  <div id="desk-toasts" aria-live="polite"></div>
+</div>
+
+<!-- A subagent's chat or a past conversation, read-only (phone: tap a bubble above the chat, or a past conversation on home) -->
+<section class="sub-view" id="sub-view" hidden aria-label="Read-only conversation">
+  <header class="topnav normal">
+    <button class="icon-btn" id="btn-sub-close" aria-label="Close"></button>
+    <div class="title">
+      <div class="session-heading"><span class="main t-headline2" id="sub-title"></span><span id="sub-profile"></span></div>
+      <span class="sub t-caption1" id="sub-meta"></span>
+    </div>
+    <button type="button" class="btn sm solid primary" id="btn-sub-continue" hidden title="Resume this conversation in a new tmux session">Continue</button>
+  </header>
+  <div class="sub-wrap"><div class="chat" id="sub-chat"><div class="chat-list"></div><div class="chat-foot"></div></div></div>
 </section>
 
 <div class="scrim" id="scrim"></div>
@@ -98,7 +164,20 @@
     <div class="form-control">
       <label for="new-dir">Folder</label>
       <div class="text-field"><input id="new-dir" value="~" spellcheck="false" autocapitalize="off" inputmode="url"></div>
-      <div class="chips scroll" id="dir-chips"></div>
+      <div class="browse">
+        <div class="browse-bar">
+          <nav class="crumbs" id="browse-crumbs" aria-label="Current folder"></nav>
+          <button type="button" class="chip" id="browse-hidden" aria-pressed="false" title="Show hidden folders">.hidden</button>
+        </div>
+        <div class="browse-list" id="browse-list"></div>
+        <div class="browse-mk" id="browse-mk" hidden>
+          <div class="text-field"><input id="browse-mk-name" placeholder="New folder name" spellcheck="false" autocapitalize="off" maxlength="255" aria-label="New folder name"></div>
+          <button type="button" class="chip" id="browse-mk-ok">Create</button>
+        </div>
+        <div class="browse-actions">
+          <button type="button" class="chip" id="browse-new">+ New folder</button>
+        </div>
+      </div>
     </div>
     <div class="form-control">
       <label for="new-name">Session name</label>
@@ -108,6 +187,10 @@
     <div class="form-control">
       <label>Run</label>
       <div class="chips" id="account-chips"></div>
+      <div class="agent-opts" id="session-profiles" hidden>
+        <div class="opt-row"><span>Account</span><div class="chips" id="profile-chips" role="group" aria-label="Account"></div></div>
+      </div>
+      <div class="agent-opts" id="agent-opts" hidden></div>
       <div class="message" id="account-msg"></div>
     </div>
   </form>
@@ -116,6 +199,129 @@
     <button class="btn lg solid primary" id="btn-create" disabled>Create</button>
   </div>
 </div>
+
+<dialog id="account-dialog" aria-labelledby="account-title">
+  <header class="account-head">
+    <h2 class="t-heading2" id="account-title">Accounts</h2>
+    <button type="button" class="icon-btn" id="account-close" aria-label="Close accounts" autofocus></button>
+  </header>
+  <div class="account-body">
+    <div id="account-main">
+      <button type="button" class="btn md solid primary" id="add-profile">Add profile</button>
+      <div id="profile-list"></div>
+    </div>
+    <form id="profile-editor" autocomplete="off" hidden>
+      <p class="t-body2" id="profile-remove-message" hidden></p>
+      <div id="profile-fields">
+        <div class="form-control" id="profile-agent-field">
+          <label for="profile-agent">Agent</label>
+          <select class="sel" id="profile-agent">
+            <option value="codex">Codex</option>
+            <option value="gemini">Gemini</option>
+          </select>
+        </div>
+        <div class="form-control">
+          <label for="profile-label">Profile name</label>
+          <div class="text-field"><input id="profile-label" required spellcheck="false"></div>
+        </div>
+      </div>
+      <div class="account-actions">
+        <button type="button" class="btn md outlined assistive" id="profile-back">Cancel</button>
+        <button type="submit" class="btn md solid primary" id="profile-save">Add profile</button>
+      </div>
+    </form>
+    <p class="t-body2" id="account-status" role="status"></p>
+  </div>
+</dialog>
+
+<dialog id="setup-dialog" lang="en" aria-labelledby="setup-title" aria-describedby="setup-intro">
+  <header class="account-head">
+    <h2 class="t-heading2" id="setup-title" tabindex="-1" autofocus>Set up Domus</h2>
+    <button type="button" class="icon-btn" id="setup-close" aria-label="Close setup"></button>
+  </header>
+  <div class="setup-body t-body2">
+    <p class="setup-tagline">Many agents. One home.</p>
+    <p id="setup-intro">Start with a shell on the machine running Domus. Choose a folder, name your session, and select Create.</p>
+    <section class="setup-coach" aria-labelledby="setup-coach-title">
+      <h3 class="t-label1" id="setup-coach-title">Optional Language Coach</h3>
+      <p>Get English grammar notes and translations under your messages in Chat view.</p>
+      <button type="button" class="btn sm outlined assistive coach-link" id="setup-coach" aria-haspopup="dialog"><span>Coach settings</span><b class="t-caption1" id="setup-coach-status">Off</b></button>
+    </section>
+    <section aria-labelledby="setup-tools-title">
+      <h3 class="t-label1" id="setup-tools-title">Tools on the session host</h3>
+      <p id="setup-status" role="status"></p>
+      <ul class="setup-tools" id="setup-tools" role="list" aria-labelledby="setup-tools-title"></ul>
+    </section>
+    <section aria-labelledby="setup-agents-title">
+      <h3 class="t-label1" id="setup-agents-title">Optional agent sign-in</h3>
+      <p>Sign in to Claude, Codex, or Antigravity (<code>agy</code>) on the session host before choosing that agent in New session. Open Manage accounts to add Codex or Gemini profiles. Claude can use <code>cswap</code> for multiple accounts.</p>
+    </section>
+    <section aria-labelledby="setup-ssh-title">
+      <h3 class="t-label1" id="setup-ssh-title">Optional remote host</h3>
+      <p>Install Domus and tmux on a remote Linux host. On the computer with OpenSSH, run <code>domus --ssh user@host</code> and open the private link it prints.</p>
+    </section>
+  </div>
+  <footer class="setup-actions">
+    <button type="button" class="btn md outlined assistive" id="setup-dismiss">Done</button>
+    <button type="button" class="btn md solid primary" id="setup-start">New shell session</button>
+  </footer>
+</dialog>
+
+<dialog id="coach-dialog" lang="en" aria-labelledby="coach-title" aria-describedby="coach-intro">
+  <header class="account-head">
+    <h2 class="t-heading2" id="coach-title" tabindex="-1" autofocus>Language Coach</h2>
+    <button type="button" class="icon-btn" id="coach-close" aria-label="Close coach settings"></button>
+  </header>
+  <form id="coach-form" autocomplete="off">
+    <div class="coach-body t-body2">
+      <p id="coach-intro">Practice English with feedback under your messages in Chat view. Language Coach is enabled only in this browser.</p>
+      <p>The provider you choose can receive up to five of your recent chat messages and may charge for their review. Domus caches feedback on the session host even when report saving is off.</p>
+      <p id="coach-status" role="status"></p>
+      <fieldset class="coach-fields" id="coach-fields" aria-label="Coach preferences" disabled>
+        <div class="coach-grid">
+          <div class="form-control">
+            <label for="coach-provider">Provider</label>
+            <select class="sel" id="coach-provider" aria-describedby="coach-provider-help">
+              <option value="claude">Claude</option>
+              <option value="codex">Codex</option>
+              <option value="gemini">Gemini</option>
+            </select>
+            <p class="message" id="coach-provider-help"></p>
+          </div>
+          <div class="form-control">
+            <label for="coach-model">Model (optional)</label>
+            <div class="text-field"><input id="coach-model" maxlength="128" spellcheck="false" autocapitalize="off" aria-describedby="coach-model-default"></div>
+            <p class="message" id="coach-model-default"></p>
+          </div>
+          <div class="form-control">
+            <label for="coach-language">Native language</label>
+            <div class="text-field"><input id="coach-language" maxlength="100" required spellcheck="false"></div>
+          </div>
+          <div class="form-control">
+            <label for="coach-detail">Feedback detail</label>
+            <select class="sel" id="coach-detail">
+              <option value="concise">Concise</option>
+              <option value="detailed">Detailed</option>
+            </select>
+          </div>
+        </div>
+        <label class="coach-check"><input type="checkbox" id="coach-translate"> Translate non-English messages into English</label>
+        <p class="message coach-translate-info">Turn off translation to get feedback on English messages only.</p>
+        <label class="coach-check"><input type="checkbox" id="coach-save-errors"> Save grammar errors to a study folder</label>
+        <div class="form-control" id="coach-folder">
+          <label for="coach-directory">Study folder on the session host</label>
+          <div class="text-field"><input id="coach-directory" placeholder="~/EnglishStudy" maxlength="4096" spellcheck="false" autocapitalize="off" aria-describedby="coach-folder-info"></div>
+          <p class="message" id="coach-folder-info">Choose a folder under your home directory. Errors are saved in <code>error-log.jsonl</code> and daily reports in files named <code>YYYY-MM-DD.md</code>.</p>
+        </div>
+      </fieldset>
+    </div>
+    <footer class="setup-actions">
+      <button type="button" class="btn md outlined assistive" id="coach-disable" hidden>Turn off</button>
+      <button type="button" class="btn md outlined assistive" id="coach-cancel">Cancel</button>
+      <button type="submit" class="btn md solid primary" id="coach-submit" disabled>Turn on</button>
+    </footer>
+  </form>
+</dialog>
 
 <!-- Generic action / confirm sheet -->
 <div class="sheet" id="sheet-menu" role="dialog" aria-modal="true">
