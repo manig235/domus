@@ -14,7 +14,9 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from http.client import HTTPConnection
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "windows"))
@@ -59,11 +61,62 @@ sock = socket.socket()
 sock.bind(("127.0.0.1", 0))
 port = sock.getsockname()[1]
 sock.close()
-srv = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
+srv = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning",
+                                   lifespan="off", proxy_headers=False))
 threading.Thread(target=srv.run, daemon=True).start()
 while not srv.started:
     time.sleep(0.05)
 URL = f"http://127.0.0.1:{port}"
+
+TAILNET_HOST = "workstation.tailnet.example"
+SERVE = {"Tailscale-User-Login": "owner@example.org", "X-Forwarded-For": "100.64.0.2",
+         "X-Forwarded-Proto": "https"}
+
+
+def served_request(path, method="GET", body=None, **headers):
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(method, path, body, {"Host": TAILNET_HOST, **SERVE, **headers})
+        res = conn.getresponse()
+        return res.status, res.readline() if path == "/api/events" else res.read()
+    finally:
+        conn.close()
+
+
+async def served_wrapper():
+    async with connect(f"ws://{TAILNET_HOST}/api/remote", host="127.0.0.1", port=port,
+                       proxy=None, additional_headers=SERVE) as ws:
+        await ws.send(json.dumps({"t": "hello", "agent": "claude", "cwd": "C:\\Users\\me\\served"}))
+        message = json.loads(await ws.recv())
+        assert message["t"] == "name" and message["name"].startswith("win-served-")
+        async with connect(f"ws://{TAILNET_HOST}/ws/{message['name']}", host="127.0.0.1", port=port,
+                           proxy=None, origin=f"https://{TAILNET_HOST}", additional_headers=SERVE) as browser:
+            assert json.loads(await browser.recv()) == {"t": "size", "cols": 80, "rows": 24}
+
+
+with patch.object(server, "tailscale_owner", return_value=("owner@example.org", TAILNET_HOST)), patch.object(
+    server, "whois_login", side_effect=lambda ip: "owner@example.org" if ip == "100.64.0.2" else None
+):
+    assert served_request("/api/setup")[0] == 200
+    assert served_request("/api/windows/files")[0] == 200
+    assert served_request("/api/events") == (200, b"retry: 3000\n")
+    assert served_request("/api/setup", **{"X-Forwarded-For": "100.64.0.4, 100.64.0.2"})[0] == 200
+    assert served_request("/api/setup", **{"Tailscale-User-Login": ""})[0] == 403
+    assert served_request("/api/setup", **{"Tailscale-User-Login": "other@example.org"})[0] == 403
+    assert served_request("/api/setup", **{"X-Forwarded-For": "100.64.0.4"})[0] == 403
+    assert served_request("/api/setup", **{"Tailscale-Funnel-Request": "?1"})[0] == 403
+    assert served_request("/api/setup", Host="unrelated.example")[0] == 403
+    assert served_request("/api/setup", Origin=f"http://{TAILNET_HOST}")[0] == 403
+    assert served_request("/api/notify", "POST", b'{"session":"test"}',
+                          **{"Content-Type": "application/json"})[0] == 403
+    assert served_request("/share", "POST", b"title=shared", Origin="null", **{
+        "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "none"
+    })[0] == 303
+    assert served_request("/share", "POST", b"title=shared", Origin="null", **{
+        "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "cross-site"
+    })[0] == 403
+    asyncio.run(served_wrapper())
+print("check_windows: ok (Tailscale Serve request handling)")
 
 
 def http(path, data=None, method=None):
@@ -111,6 +164,8 @@ sums.commit()
 sync = wm.Sync(home, URL)
 assert sync.once() == 6, server.api_windows_files()
 mirror = server.WIN_ROOT
+assert mirror.stat().st_mode & 0o777 == 0o700
+assert (mirror / cl.relative_to(home)).stat().st_mode & 0o777 == 0o600
 assert (mirror / cl.relative_to(home)).read_bytes() == cl.read_bytes()
 assert not (mirror / ".claude/settings.json").exists()
 copy = sqlite3.connect(mirror / ".gemini/antigravity-cli/conversations" / f"{AID}.db")

@@ -28,7 +28,9 @@ with socket.socket() as sock:
 @contextmanager
 def running(state):
     command = ["domus", "--no-browser", "--port", str(port)]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env={**os.environ, "XDG_STATE_HOME": state}) as proc:
+    env = {**os.environ, "XDG_STATE_HOME": state, "MOBILE_CC_SHARED": state + "/shared",
+           "MOBILE_CC_INBOX": state + "/inbox"}
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env) as proc:
         try:
             line = proc.stdout.readline().strip()
             assert line.startswith("Private terminal link"), line
@@ -38,10 +40,10 @@ def running(state):
             proc.wait(timeout=10)
 
 
-def request(host, path, method="GET", **headers):
+def request(host, path, method="GET", body=None, **headers):
     client = HTTPConnection("127.0.0.1", port, timeout=4)
     try:
-        client.request(method, path, headers={"Host": host, **headers})
+        client.request(method, path, body, headers={"Host": host, **headers})
         response = client.getresponse()
         return response.status, response.headers, response.read()
     finally:
@@ -49,6 +51,13 @@ def request(host, path, method="GET", **headers):
 
 
 with tempfile.TemporaryDirectory() as state:
+    shared = Path(state) / "shared"
+    shared.mkdir()
+    upload = (
+        b"--domus-test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"example.html\"\r\n"
+        b"Content-Type: text/html\r\n\r\n<p>File</p>\r\n--domus-test--\r\n"
+    )
+    multipart = {"Content-Type": "multipart/form-data; boundary=domus-test"}
     with running(state) as link:
         host = link.netloc
         origin = f"http://{host}"
@@ -74,6 +83,14 @@ with tempfile.TemporaryDirectory() as state:
         assert request(host, "/api/setup", **auth, Host=f"127.0.0.1:{port}")[0] == 403
         assert request(host, "/api/setup", **auth, **{"Sec-Fetch-Site": "same-site"})[0] == 403
         assert request(host, "/api/setup", **auth, **{"X-Forwarded-For": "127.0.0.1"})[0] == 403
+        assert request(host, "/api/files/upload", "POST", upload, **auth, **multipart, Origin=origin)[0] == 200
+        assert (shared / "example.html").stat().st_mode & 0o777 == 0o600
+        status, headers, body = request(host, "/files/example.html?inline=1", **auth)
+        assert status == 200 and body == b"<p>File</p>"
+        assert "sandbox" in headers.get_all("Content-Security-Policy")
+        assert headers["X-Content-Type-Options"] == "nosniff"
+        status, _, body = request(host, "/api/upload", "POST", upload, **auth, **multipart, Origin=origin)
+        assert status == 200 and Path(json.loads(body)["path"]).stat().st_mode & 0o777 == 0o600
     with running(state) as restarted:
         assert restarted.netloc == host and restarted.fragment != link.fragment
         assert request(host, "/api/setup", **auth)[0] == 403

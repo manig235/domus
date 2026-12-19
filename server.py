@@ -29,6 +29,7 @@ import termios
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from email.errors import HeaderParseError
 from email.header import decode_header, make_header
 from pathlib import Path, PureWindowsPath
 from typing import Literal
@@ -146,7 +147,7 @@ def authorized(client_host: str | None, headers) -> bool:
     try:
         if str(make_header(decode_header(logins[0]))) != login:
             return False
-    except (LookupError, ValueError):
+    except (HeaderParseError, LookupError, ValueError):
         return False
     forwarded = headers.getlist("x-forwarded-for")
     if not forwarded:
@@ -2942,10 +2943,15 @@ async def api_windows_upload(request: Request, path: str, offset: int = 0, mtime
     have = dest.stat().st_size if dest.is_file() else 0
     if offset and (offset != have or dest.suffix != ".jsonl"):
         return JSONResponse({"detail": "offset mismatch", "size": have}, status_code=409)
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    WIN_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    WIN_ROOT.chmod(0o700)
+    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     size = offset
-    with open(dest if offset else part, "ab" if offset else "wb") as fh:
+    flags = os.O_WRONLY | os.O_NOFOLLOW | (os.O_APPEND if offset else os.O_CREAT | os.O_TRUNC)
+    fd = os.open(dest if offset else part, flags, 0o600)
+    with os.fdopen(fd, "ab" if offset else "wb") as fh:
+        os.fchmod(fd, 0o600)
         async for chunk in request.stream():
             size += len(chunk)
             if size > WIN_MAX:

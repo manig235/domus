@@ -49,7 +49,16 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
         folder = root / "Grammar"
         record = json.loads((folder / "error-log.jsonl").read_text())
         assert record["text"] == "he go to work" and record["errors"][0]["right"] == "he goes"
-        assert "he goes" in next(folder.glob("*.md")).read_text()
+        report = next(folder.glob("*.md"))
+        log = folder / "error-log.jsonl"
+        assert "he goes" in report.read_text()
+        assert folder.stat().st_mode & 0o777 == 0o700
+        assert report.stat().st_mode & 0o777 == log.stat().st_mode & 0o777 == 0o600
+        report.chmod(0o644)
+        log.chmod(0o644)
+        server.write_report(custom, messages[0]["text"], reply(custom, messages[0]["text"]))
+        assert report.stat().st_mode & 0o777 == log.stat().st_mode & 0o777 == 0o600
+        assert len(log.read_text().splitlines()) == 1
         config.return_value = custom.model_copy(update={"detail": "concise"})
         assert server.with_feedback(messages, False) == messages
         assert model.call_count == 1
