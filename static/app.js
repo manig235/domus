@@ -977,6 +977,7 @@ class Sess {
     if (lines.some((l) => /^[❯›](?:\s|$)/.test(l))) return true;
     const agent = agentOf(sessionInfo(this.name));
     if (agent === "claude" || agent === "codex") return false;
+    if (windowsLocal && agent === "shell") return /^PS .+>/.test(lines[0]);
     return lines.some((l) => /^[>»$#](?:\s|$)/.test(l)) || (agent === "shell" && term.modes.bracketedPasteMode);
   }
 

@@ -7,6 +7,7 @@ import logging
 import os
 import concurrent.futures
 import socket
+import re
 import sys
 import tempfile
 import threading
@@ -125,18 +126,26 @@ async def check(access, port):
         request("POST", "/api/sessions", {"name": "demo", "account": "shell", "dir": folder})
         assert json.loads(request("GET", "/api/sessions"))["sessions"][0]["name"] == "demo"
         request("GET", "/api/sessions/demo/chat")
-        async with connect(f"ws://{access.host}/ws/demo", host="127.0.0.1", port=port, proxy=None,
-                           origin=access.origin, additional_headers={"Cookie": headers["Cookie"]}) as ws:
-            await asyncio.wait_for(ws.recv(), 15)
-            await ws.send(json.dumps({"t": "r", "cols": 100, "rows": 30}))
-            await ws.send(json.dumps({"t": "i", "d": "Set-Content proof.txt (21 * 2)\r"}))
-            proof = Path(folder) / "proof.txt"
-            for _ in range(100):
-                if proof.exists() and proof.read_bytes().strip() == b"42":
-                    break
-                await asyncio.sleep(.1)
-            else:
-                raise AssertionError("PowerShell did not write in the selected project")
+        # ConPTY can emit terminal setup sequences well before PowerShell accepts input.
+        output = b""
+        try:
+            async with connect(f"ws://{access.host}/ws/demo", host="127.0.0.1", port=port, proxy=None,
+                               origin=access.origin, additional_headers={"Cookie": headers["Cookie"]}) as ws:
+                await ws.send(json.dumps({"t": "r", "cols": 100, "rows": 30}))
+                async with asyncio.timeout(25):
+                    while not re.search(rb"PS [^\r\n]*>", output):
+                        chunk = await ws.recv()
+                        output += chunk
+                        if b"\x1b[6n" in chunk:
+                            await ws.send(json.dumps({"t": "i", "d": "\x1b[1;1R"}))
+                    await ws.send(json.dumps({"t": "i", "d": "Set-Content proof.txt (21 * 2)\r"}))
+                    proof = Path(folder) / "proof.txt"
+                    while not proof.exists() or proof.read_bytes().strip() != b"42":
+                        await asyncio.sleep(.1)
+        except Exception:
+            logging.exception("PowerShell test failed. Terminal output %r", output[-500:])
+            request("DELETE", "/api/sessions/demo")
+            raise
         request("POST", "/api/sessions/demo/rename", {"name": "renamed"})
         request("DELETE", "/api/sessions/renamed")
         assert not json.loads(request("GET", "/api/sessions"))["sessions"]
