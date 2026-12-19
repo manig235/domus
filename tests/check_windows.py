@@ -303,11 +303,15 @@ async def live():
             await until(b, b"never")
         except Exception as e:
             assert getattr(e, "rcvd", None) and e.rcvd.code == 4000, repr(e)
+    # The server publishes the connection before the wrapper sends its replay frame.
     for _ in range(50):
-        if server._remote.get(name) not in (None, old):
+        reopened = server._remote.get(name)
+        if reopened is not None and reopened is not old and b"got:hello" in reopened.tail:
             break
         await asyncio.sleep(0.1)
-    assert server._remote[name] is not old and b"ready 100" in server._remote[name].tail
+    else:
+        raise AssertionError("Timed out waiting for the reconnected wrapper to replay its output")
+    assert b"ready 100" in reopened.tail
     async with connect(f"ws://127.0.0.1:{port}/ws/{name}") as b:
         await b.recv()
         assert b"got:hello" in await b.recv()
