@@ -7,13 +7,15 @@ const paste = text => "\x1b[200~" + text + "\x1b[201~";
 
 async function check(browser, mobile) {
   const page = await browser.newPage({ viewport: mobile ? {width:390,height:844} : {width:1440,height:900},
-    hasTouch: mobile, isMobile: mobile });
+    hasTouch: mobile, isMobile: mobile, userAgent: mobile ? "Android Mobile" : "Mozilla/5.0 (Windows NT 10.0)" });
   page.setDefaultTimeout(4500);
   const errors = [], rewrites = [];
   page.on("pageerror", e => errors.push(e.message));
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.hostname !== "domus.test") return route.abort();
+    if (url.pathname === "/api/chat-file/info") return route.fulfill({json:{
+      path:"/home/test/project/example.pdf", homePath:"project/example.pdf", native:false}});
     if (url.pathname === "/api/rewrite") {
       rewrites.push(route.request().postDataJSON());
       return rewrites.length === 1 ? route.fulfill({json:{prompt:"원인을 찾아줘"}}) :
@@ -28,7 +30,7 @@ async function check(browser, mobile) {
   await page.addInitScript(() => {
     localStorage.setupDismissed = "1";
     window.EventSource = class { addEventListener() {} close() {} };
-    window.inputs = [];
+    window.inputs = []; window.scrolls = [];
     window.WebSocket = class {
       static OPEN = 1;
       readyState = 0;
@@ -37,6 +39,7 @@ async function check(browser, mobile) {
       send(data) {
         if (this.readyState !== 1) throw Error("closed socket");
         const msg = JSON.parse(data);
+        if (msg.t === "s") scrolls.push(msg.n);
         if (msg.t === "i") inputs.push([this.path,msg.d]);
       }
       screen(text) { this.onmessage({data:new TextEncoder().encode("\x1b[2J\x1b[H"+text).buffer}); }
@@ -74,22 +77,31 @@ async function check(browser, mobile) {
   const expected = [paste("hello\n안녕"),"\r",paste(mobile ? "second" : "second /tmp/notes.txt "),"\r"].map(d => ["/ws/first",d]);
   assert.deepEqual(await page.evaluate(() => inputs),expected);
   assert.equal(await page.evaluate(() => localStorage.getItem("draft:first")),null);
-  const steer = page.locator("[data-steer]:visible").first();
-  const answer = page.locator("[data-answer]:visible").first();
+  await page.evaluate(() => (desk.on ? desk.panes[0].s : M).renderChat([
+    {kind:"assistant",text:"[Project notes](example.pdf)"}
+  ]));
+  await page.getByRole("link",{name:"Project notes"}).click();
+  await page.getByText("View in browser",{exact:true}).waitFor();
+  if (!mobile) {
+    await page.getByText("Open in SumatraPDF",{exact:true}).waitFor();
+    await page.getByText("Open in VS Code",{exact:true}).waitFor();
+    if (process.env.CAPTURE) await page.waitForTimeout(350);
+    if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/menu.png"});
+  }
+  await page.locator("#menu-actions button").click();
+  const popup = page.locator(".steer-popup:visible").first();
+  assert.equal(await popup.count(),0);
   async function directAnswer(agent) {
     await page.evaluate(() => socket.screen("Choose a topic?\r\n› 1. Other\r\nEnter to submit answer"));
-    await answer.click();
     await page.locator(".answer-panel:visible pre").getByText(/Choose a topic/).waitFor();
-    const field = page.getByRole("textbox", {name:"Direct answer"});
-    await field.fill("답변");
-    await field.press("Enter");
+    await send("답변");
     await page.waitForFunction(n => inputs.length >= n+2, expected.length);
     expected.push([agent,paste("답변")],[agent,"\r"]);
     assert.deepEqual(await page.evaluate(() => inputs), expected);
   }
   await directAnswer("/ws/first");
-  await compose.fill("codex guidance");
-  await steer.click();
+  await page.evaluate(() => socket.screen("Starting…"));
+  await send("codex guidance");
   await page.waitForTimeout(250);
   assert.deepEqual(await page.evaluate(() => inputs), expected);
   await page.evaluate(() => socket.screen("› Ask Codex to do anything"));
@@ -148,19 +160,20 @@ async function check(browser, mobile) {
   assert.deepEqual(await page.evaluate(() => inputs), expected);
   await toggle.click();
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");
-  await compose.fill("agy guidance");
-  await steer.click();
+  await page.evaluate(() => socket.screen("> \r\nesc to interrupt"));
+  await page.waitForTimeout(150);
+  await send("agy guidance");
+  await popup.locator("[data-deliver]").click();
   await page.waitForFunction(n => inputs.length >= n+2, expected.length);
   expected.push(["/ws/other",paste("agy guidance")],["/ws/other","\x1bm"]);
   assert.deepEqual(await page.evaluate(() => inputs),expected);
   await directAnswer("/ws/other");
   await page.evaluate(() => socket.screen("Starting…"));
   await send("waiting guidance");
-  await steer.click();
-  await page.waitForFunction(() => [...document.querySelectorAll(".term-status.show")].some(el => el.textContent.includes("queued to steer")));
+  assert.equal(await popup.count(),0);
   await page.evaluate(() => socket.screen("> "));
   await page.waitForFunction(n => inputs.length >= n+2, expected.length);
-  expected.push(["/ws/other",paste("waiting guidance")],["/ws/other","\x1bm"]);
+  expected.push(["/ws/other",paste("waiting guidance")],["/ws/other","\r"]);
   assert.deepEqual(await page.evaluate(() => inputs),expected);
   assert.equal(await page.evaluate(() => localStorage.getItem("draft:other")),null);
   const links = await page.evaluate(() => {
@@ -173,11 +186,48 @@ async function check(browser, mobile) {
     sessionInfo("other").agent = "claude";
     socket.screen("❯ ");
   });
-  await compose.fill("claude guidance");
-  await steer.click();
-  await page.waitForFunction(n => inputs.length >= n+3, expected.length);
+  await send("claude guidance");
+  await page.waitForFunction(n => inputs.length >= n+2, expected.length);
+  assert.equal(await popup.count(),0);
+  await page.evaluate(() => socket.screen("❯ \r\nPress up to edit queued messages, Enter to send them now"));
+  await popup.waitFor();
+  if (process.env.CAPTURE) await page.waitForTimeout(350);
+  if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + (mobile ? "/phone.png" : "/desk.png")});
+  await popup.locator("[data-deliver]").click();
   expected.push(["/ws/other",paste("claude guidance")],["/ws/other","\r"],["/ws/other","\x18\x13"]);
   assert.deepEqual(await page.evaluate(() => inputs),expected);
+  assert.equal(await popup.count(),0);
+  await page.evaluate(() => socket.screen("❯ "));
+  await page.waitForTimeout(120);
+  await page.evaluate(() => socket.screen("❯ \r\n↑ to edit queued messages"));
+  await popup.locator("[data-wait]").click();
+  await page.waitForTimeout(200);
+  assert.equal(await popup.count(),0);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
+  await page.evaluate(() => desk.on ? setPaneMode(desk.panes[0],"term") : setView("term"));
+  const term = page.locator(mobile ? "#term" : ".pane-term:visible").first();
+  await term.waitFor();
+  if (mobile) {
+    const client = await page.context().newCDPSession(page);
+    const box = await term.boundingBox();
+    for (const [type,dy] of [["touchStart",30],["touchMove",160],["touchEnd",0]]) {
+      await client.send("Input.dispatchTouchEvent",{type,touchPoints:dy ? [{x:box.x+40,y:box.y+dy}] : []});
+    }
+  } else {
+    await term.hover();
+    await page.mouse.wheel(0,-180);
+  }
+  await page.waitForFunction(() => window.scrolls.some(n => n>0));
+  await page.locator(".term-status:visible").first().click();
+  await page.waitForFunction(() => window.scrolls.includes(0));
+  await page.evaluate(() => {
+    const s = desk.on ? desk.panes[0].s : M;
+    s.scrolled = true;
+    socket.onmessage({data:JSON.stringify({t:"transcript"})});
+  });
+  await page.locator(".terminal-history:visible").waitFor();
+  await page.locator(".term-status:visible").first().click();
+  assert.equal(await page.locator(".terminal-history:visible").count(),0);
   assert.deepEqual(errors,[]);
   console.log(mobile ? "mobile passed" : "desktop passed");
   await page.close();

@@ -345,7 +345,6 @@ async function loadSessions() {
     }
     renderDesk();
     updateTermSubtitle();
-    updateSteer();
     if (offerSetup) {
       offerSetup = false;
       if (!sessions.length && (desk.on || homeOn()) && !openSheetEl && !$("dialog[open]") && $("#sub-view").hidden) openSetup();
@@ -884,12 +883,13 @@ class Sess {
     if (this.term) return;
     const term = this.term = new Terminal({
       ...this.size, fontFamily: '"D2Coding", ui-monospace, "SF Mono", Menlo, monospace',
-      fontSize: state.fontSize, lineHeight: 1.05, cursorBlink: false, scrollback: 0,
+      fontSize: state.fontSize, lineHeight: 1.05, cursorBlink: false, scrollback: 5000,
       allowProposedApi: true, macOptionIsMeta: true, ...terminalAppearance(),
     });
     this.fit = new FitAddon.FitAddon();
     term.loadAddon(this.fit);
     term.open(this.el.term);
+    this.bindScroll();
     // On phones, typing goes through the composer (proper IME for Korean etc.).
     // Tapping the terminal must not pop the soft keyboard; hardware keyboards still work.
     if (coarse && term.textarea) term.textarea.setAttribute("inputmode", "none");
@@ -965,18 +965,21 @@ class Sess {
         this.term.write(new Uint8Array(e.data), () => {
           if (this.ws !== sock) return;
           this.parsed = true;
-          this.updateAnswer();
           if (this.trust || (this.mode === "chat" && agentOf(sessionInfo(name)) === "gemini")) this.updateTrust();
+          this.updateAnswer();
           if (this.prompts.length && !this.promptTimer) this.flushPrompts();
         });
         return;
       }
       const m = JSON.parse(e.data); // {"t":"size"}: a Windows session, sized by the console it runs in there
+      if (m.t === "transcript") this.showTranscript();
       if (m.t === "size") { this.fixed = { cols: m.cols, rows: m.rows }; this.term.resize(m.cols, m.rows); }
     };
     sock.onclose = async (e) => {
       if (this.ws !== sock) return;
       this.ws = null;
+      this.exitScroll();
+      this.closeAnswer();
       this.clearTrust();
       if (!this.want || this.name !== name) return;
       if (e.code === 4404 || e.code === 4000) {
@@ -992,6 +995,7 @@ class Sess {
   }
 
   disconnect() {
+    this.exitScroll();
     this.closeAnswer();
     this.clearTrust();
     this.restorePrompts();
@@ -1001,11 +1005,92 @@ class Sess {
     this.setStatus(null);
   }
 
+  bindScroll() {
+    const el = this.el.term;
+    let y = null, fraction = 0;
+    const move = pixels => {
+      fraction += pixels / (state.fontSize * 1.15);
+      const n = Math.trunc(fraction);
+      if (!n) return;
+      fraction -= n;
+      if (this.historyView) {
+        this.historyView.scrollTop -= n * state.fontSize * 1.3;
+        if (n < 0 && atBottom(this.historyView)) this.exitScroll();
+        return;
+      }
+      const sock = this.ws;
+      if (sock?.readyState !== WebSocket.OPEN) return;
+      this.scrollDelta = (this.scrollDelta || 0) + n;
+      if (this.scrollTimer) return;
+      this.scrollTimer = setTimeout(() => {
+        const lines = this.scrollDelta;
+        this.scrollTimer = this.scrollDelta = 0;
+        if (!lines || this.ws !== sock || !this.visible() || this.mode !== "term") return;
+        if (lines > 0 && !this.scrolled) {
+          this.scrolled = true;
+          this.setStatus("Viewing history · return to live", "#3385ff");
+        }
+        if (windowsLocal || this.fixed || sessionInfo(this.name)?.host) {
+          const term = this.term;
+          if (term.modes.mouseTrackingMode !== "none") {
+            const wheel = lines > 0 ? "\x1b[<64;1;1M" : "\x1b[<65;1;1M";
+            this.send({t:"i", d:wheel.repeat(Math.min(60, Math.abs(lines)))});
+          } else if (term.buffer.active.type === "alternate") {
+            if (lines > 0) this.showTranscript();
+          } else {
+            term.scrollLines(-lines);
+            if (term.buffer.active.viewportY === term.buffer.active.baseY) this.exitScroll();
+          }
+        } else this.send({ t:"s", n:lines });
+      }, 35);
+    };
+    const intercept = e => { e.preventDefault(); e.stopPropagation(); };
+    const opts = {capture:true, passive:false};
+    el.addEventListener("wheel", e => {
+      if (e.ctrlKey || !e.deltaY || this.mode !== "term") return;
+      intercept(e);
+      move(-e.deltaY * (e.deltaMode === 1 ? state.fontSize * 1.2 : e.deltaMode === 2 ? el.clientHeight : 1));
+    }, opts);
+    el.addEventListener("touchstart", e => {
+      y = e.touches.length === 1 ? e.touches[0].clientY : null;
+      fraction = 0;
+    }, {capture:true, passive:true});
+    el.addEventListener("touchmove", e => {
+      if (e.touches.length !== 1) y = null;
+      if (y === null || this.mode !== "term") return;
+      intercept(e);
+      move(e.touches[0].clientY - y);
+      y = e.touches[0].clientY;
+    }, opts);
+    el.addEventListener("touchend", () => { y = null; });
+  }
+
+  async showTranscript() {
+    if (!this.scrolled || this.historyView || this.mode !== "term") return;
+    const view = this.historyView = document.createElement("pre");
+    view.className = "terminal-history";
+    this.el.term.append(view);
+    this.setStatus("Transcript · return to live", "#3385ff");
+    try {
+      const data = await api(`/api/sessions/${encodeURIComponent(this.name)}/chat`);
+      if (this.historyView !== view) return;
+      const text = (data.messages || []).map(m => [m.name || m.kind, m.text].join("  ")).join("\n\n");
+      view.textContent = text || "This fullscreen session has no transcript yet.";
+      view.scrollTop = view.scrollHeight - view.clientHeight - 80;
+    } catch {
+      if (this.historyView === view) this.exitScroll();
+    }
+  }
+
   exitScroll() {
+    clearTimeout(this.scrollTimer);
+    this.scrollTimer = this.scrollDelta = 0;
     if (!this.scrolled) return;
     this.scrolled = false;
-    this.send({ t: "s", n: 0 });
-    if (this.el.status.lastElementChild.textContent.startsWith("Viewing")) this.setStatus(null);
+    if (this.historyView) { this.historyView.remove(); this.historyView = null; }
+    else if (windowsLocal || this.fixed || sessionInfo(this.name)?.host) this.term?.scrollToBottom();
+    else this.send({ t: "s", n: 0 });
+    if (/^(Viewing|Transcript)/.test(this.el.status.lastElementChild.textContent)) this.setStatus(null);
   }
 
   /* composer */
@@ -1058,22 +1143,16 @@ class Sess {
     bar.innerHTML = `<div class="answer-panel" hidden>
       <pre aria-label="Live terminal question"></pre>
       <div class="answer-keys"></div>
-      <div class="answer-line"><input placeholder="Answer directly · no rewrite" aria-label="Direct answer" autocomplete="off">
-        <button type="button" class="chip">Send answer</button></div>
-      </div><div class="action-buttons">
-      <button type="button" class="chip" data-answer aria-expanded="false">Answer</button>
-      <button type="button" class="chip" data-steer title="Send guidance during the current turn (Ctrl/⌘ + Enter)">Steer</button></div>`;
+      </div><div class="steer-popup" role="group" aria-label="Message delivery" hidden>
+        <span role="status">Message queued</span>
+        <button type="button" class="chip" data-wait>Keep queued</button>
+        <button type="button" class="chip" data-deliver>Send now</button></div>`;
     composer.before(bar);
     this.answer = $(".answer-panel", bar);
-    const input = $("input", bar);
-    $("[data-answer]", bar).onclick = () => {
-      if (!this.answer.hidden) { this.closeAnswer(); this.flushPrompts(); return; }
-      if (this.trust || this.pasting || !this.parsed || this.ws?.readyState !== WebSocket.OPEN)
-        return toast("Wait for a live prompt or finish folder approval first.");
-      this.answer.hidden = false;
-      this.updateAnswer();
-      input.focus();
-    };
+    this.popup = $(".steer-popup", bar);
+    this.placeholder = this.el.compose.placeholder;
+    $("[data-wait]", bar).onclick = () => this.resolveQueue(false);
+    $("[data-deliver]", bar).onclick = () => this.resolveQueue(true);
     for (const [label,key] of [["↑","\x1b[A"],["↓","\x1b[B"],["←","\x1b[D"],["→","\x1b[C"],["Tab","\t"],["Space"," "],["Enter","\r"],["Esc","\x1b"]]) {
       const b = document.createElement("button");
       b.className = "chip";
@@ -1082,23 +1161,6 @@ class Sess {
       b.onclick = () => { if (this.canAnswer()) this.sendInput(key); };
       $(".answer-keys",bar).append(b);
     }
-    const submit = () => {
-      const sock = this.ws;
-      if (!this.canAnswer() || !input.value.trim() || input.disabled) return;
-      this.sendInput(`\x1b[200~${input.value}\x1b[201~`);
-      input.disabled = true;
-      setTimeout(() => {
-        if (sock !== this.ws || !this.canAnswer()) return;
-        this.sendInput("\r");
-        this.closeAnswer();
-        this.flushPrompts();
-      }, 100);
-    };
-    $(".answer-line button",bar).onclick = submit;
-    input.onkeydown = e => {
-      if (!e.isComposing && e.key === "Enter") { e.preventDefault(); submit(); }
-    };
-    $("[data-steer]",bar).onclick = () => this.sendCompose(true, true);
   }
 
   canAnswer() {
@@ -1106,28 +1168,79 @@ class Sess {
   }
 
   closeAnswer() {
-    if (!this.answer) return;
-    this.answer.hidden = true;
-    const input = $("input", this.answer);
-    input.value = "";
-    input.disabled = false;
+    if (!this.actions) return;
+    this.actions.hidden = this.answer.hidden = this.popup.hidden = true;
+    this.el.compose.placeholder = this.placeholder;
+    this.queueHint = this.dismissedHint = null;
+    this.replying = false;
     $("pre", this.answer).textContent = "";
-    this.updateAnswer();
+  }
+
+  screenTail() {
+    const buf = this.term.buffer.active, lines = [];
+    for (let i = this.term.rows - 1; i >= 0 && lines.length < 12; i--) {
+      const line = buf.getLine(buf.baseY + i)?.translateToString(true);
+      if (line?.trim()) lines.unshift(line);
+    }
+    return lines;
   }
 
   updateAnswer() {
-    if (!this.actions || this.actions.hidden) return;
-    const btn = $("[data-answer]",this.actions);
-    const open = !this.answer.hidden;
-    btn.textContent = open ? "Close answer" : "Answer";
-    btn.setAttribute("aria-expanded", String(open));
-    if (!open || !this.term) return;
-    const buf = this.term.buffer.active, lines = [];
-    for (let i = 0; i < this.term.rows; i++)
-      lines.push(buf.getLine(buf.baseY + i)?.translateToString(true) || "");
-    const pre = $("pre", this.answer);
-    const screen = lines.join("\n").trimEnd();
-    if (pre.textContent !== screen) { pre.textContent = screen; pre.scrollTop = pre.scrollHeight; }
+    if (!this.actions || this.rewriteButton.hidden || !this.parsed || this.trust ||
+        this.mode !== "chat" || this.ws?.readyState !== WebSocket.OPEN) return;
+    const agent = agentOf(sessionInfo(this.name));
+    const lines = this.screenTail();
+    const footer = lines.slice(-4).join(" ");
+    const question = agent !== "claude" && !/trust this folder|would you like to run|approval required/i.test(lines.join(" ")) &&
+      /(?:to (?:add|clear) notes|to submit answer|navigate questions|type (?:your |an )?(?:answer|response)|enter (?:your |an )?(?:answer|response)|enter to submit\b)/i.test(footer);
+    this.answer.hidden = !question;
+    this.el.compose.placeholder = question ? "Reply to the question…" : this.placeholder;
+    if (question) {
+      const pre = $("pre", this.answer);
+      const text = lines.join("\n");
+      if (pre.textContent !== text) { pre.textContent = text; pre.scrollTop = pre.scrollHeight; }
+    }
+    // Accept action hints at the prompt, never a generic "working" or "queued" in output.
+    const hint = !question && !/esc (?:to )?cancel|enter (?:to )?confirm/i.test(footer) &&
+      agent === "claude" && /(?:↑|up) to edit queued messages|ctrl\+x\s+ctrl\+s to send now/i.test(footer);
+    if (!hint) this.dismissedHint = null;
+    this.queueHint = hint && !this.dismissedHint;
+    const pending = this.prompts[0];
+    this.popup.hidden = question || !(pending?.awaitDecision && this.promptReady() || this.queueHint);
+    this.actions.hidden = this.answer.hidden && this.popup.hidden;
+  }
+
+  resolveQueue(now) {
+    this.updateAnswer();
+    if (this.popup.hidden || this.trust || this.ws?.readyState !== WebSocket.OPEN) return;
+    const item = this.prompts[0];
+    if (item?.awaitDecision) {
+      item.awaitDecision = false;
+      item.decided = true;
+      item.steer = now;
+      this.flushPrompts();
+    } else if (this.queueHint && now) this.sendInput("\x18\x13");
+    this.dismissedHint = true;
+    this.updateAnswer();
+  }
+
+  reply(text, withEnter) {
+    if (!this.canAnswer() || this.replying || this.pasting) return;
+    if (this.uploads.length) return toast("Remove attachments before answering.");
+    const sock = this.ws;
+    if (!text) { if (withEnter) this.sendInput("\r"); return; }
+    this.sendInput(`\x1b[200~${text}\x1b[201~`);
+    this.el.compose.value = "";
+    this.grow();
+    this.saveDraft();
+    if (!withEnter) return;
+    this.replying = true;
+    setTimeout(() => {
+      if (sock !== this.ws) return;
+      this.replying = false;
+      if (this.canAnswer()) this.sendInput("\r");
+      this.flushPrompts();
+    }, 100);
   }
 
   showRewrite() {
@@ -1135,7 +1248,6 @@ class Sess {
     if (!button) return;
     const provider = rewriteProvider();
     button.hidden = this.mode !== "chat" || !this.name || !AGENTS.includes(agentOf(sessionInfo(this.name)));
-    this.actions.hidden = button.hidden;
     if (button.hidden) this.closeAnswer();
     else this.updateAnswer();
     button.setAttribute("aria-pressed", String(!!provider));
@@ -1176,12 +1288,13 @@ class Sess {
     if (!this.prompts.length) return;
     this.el.compose.value = this.draftText();
     this.prompts = [];
+    this.updateAnswer();
     this.grow();
     this.saveDraft();
   }
 
   promptReady() {
-    if (!this.parsed || this.trust || this.trustAction || this.answer?.hidden === false) return false;
+    if (!this.parsed || this.replying || this.trust || this.trustAction || this.answer?.hidden === false) return false;
     const term = this.term, buf = term.buffer.active;
     const lines = [];
     for (let i = term.rows - 1; i >= 0 && lines.length < 8; i--) {
@@ -1208,9 +1321,21 @@ class Sess {
       return;
     }
     if (sock?.readyState !== WebSocket.OPEN || !this.promptReady()) {
+      if (item.awaitDecision) { item.awaitDecision = false; this.updateAnswer(); }
       this.setStatus(`${this.prompts.length} queued${item.steer ? " to steer" : ""} · ${coarse ? "tap" : "click"} to edit`);
       return;
     }
+    // Antigravity has no reliable recall after Enter. Hold the actual queued draft
+    // locally while its busy footer is visible, and release it on the next idle prompt.
+    const session = sessionInfo(this.name);
+    if (!item.decided && !item.steer && item.withEnter && agentOf(session) === "gemini" &&
+        !session.immediate && /esc (?:to )?(?:interrupt|stop)\b/i.test(this.screenTail().slice(-4).join(" "))) {
+      item.awaitDecision = true;
+      this.setStatus(null);
+      this.updateAnswer();
+      return;
+    }
+    if (item.awaitDecision) { item.awaitDecision = false; this.updateAnswer(); }
     // A redraw may split the selected row and its confirmation footer across frames.
     if (!settled) {
       this.promptTimer = setTimeout(() => {
@@ -1243,6 +1368,8 @@ class Sess {
       if (withEnter) this.sendInput(alternate ? "\x1bm" : "\r");
       this.pasting = false;
       this.prompts.shift();
+      this.dismissedHint = !!steer;
+      this.updateAnswer();
       this.saveDraft();
       this.promptTimer = setTimeout(() => {
         if (steer && agent === "claude" && !this.trust && this.answer?.hidden !== false &&
@@ -1261,25 +1388,8 @@ class Sess {
   sendCompose(withEnter, steer = false) {
     const c = this.el.compose;
     let text = c.value;
-    if (this.mode === "chat" && this.answer?.hidden === false) {
-      $("input", this.answer).focus();
-      return toast("Use Send answer or close the answer panel first.");
-    }
-    if (this.mode === "chat" && steer) {
-      const agent = agentOf(sessionInfo(this.name));
-      if (!AGENTS.includes(agent) || this.trust) return toast("Finish answering before steering.");
-      if (!text.trim() && !this.uploads.length) {
-        if (this.prompts.length) {
-          this.prompts[0].steer = true;
-          this.flushPrompts();
-          return;
-        }
-        if (agent === "claude" && this.promptReady() && this.ws?.readyState === WebSocket.OPEN)
-          return this.sendInput("\x18\x13");
-        c.focus();
-        return toast("Type guidance, then press Steer.");
-      }
-    }
+    if (this.mode === "chat" && this.answer?.hidden === false) return this.reply(text, withEnter);
+    if (steer && (!text.trim() && !this.uploads.length || this.trust)) return;
     if (this.uploads.length) {
       // same text the phone ends up with: each uploaded path typed into the message
       text += (text && !/\s$/.test(text) ? " " : "") + this.uploads.map((u) => u.path + " ").join("");
@@ -1447,6 +1557,12 @@ class Sess {
 
   bindChat() {
     this.el.list.addEventListener("click", e => {
+      const link = e.target.closest("a[data-project-file]");
+      if (link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        openProjectFile(link.href);
+        return;
+      }
       const button = e.target.closest("[data-preview]");
       if (!button) return;
       const img = new Image();
@@ -1864,30 +1980,6 @@ document.addEventListener("visibilitychange", () => {
   if (!state.current) { loadSessions(); }
 });
 
-/* swipe on the terminal = scroll tmux history (copy mode) */
-function initScrollGesture() {
-  const wrap = $("#term-wrap");
-  let y = null, acc = 0, pending = 0, timer = null;
-  const flush = () => { timer = null; if (pending) M.send({ t: "s", n: pending }); pending = 0; };
-  wrap.addEventListener("touchstart", (e) => { y = null; if (state.view === "term" && e.touches.length === 1) { y = e.touches[0].clientY; acc = 0; } }, { passive: true });
-  wrap.addEventListener("touchmove", (e) => {
-    if (y === null || e.touches.length !== 1) return;
-    const ny = e.touches[0].clientY;
-    acc += ny - y;
-    y = ny;
-    const lineH = state.fontSize * 1.25;
-    const n = Math.trunc(acc / lineH);
-    if (n) {
-      acc -= n * lineH;
-      pending += n;
-      if (n > 0 && !M.scrolled) { M.scrolled = true; M.setStatus("Viewing history · tap to return", "#3385ff"); }
-      if (!timer) timer = setTimeout(flush, 50);
-    }
-    e.preventDefault();
-  }, { passive: false });
-  wrap.addEventListener("touchend", () => { y = null; });
-}
-
 /* key bar */
 const KEYS = [
   ["⌘", null, "accent-soft"],
@@ -2156,9 +2248,9 @@ const VIEWS = {
 function setView(view) {
   state.view = view;
   state.reader = view === "reader";
+  if (view !== "term") M.exitScroll();
   M.mode = view;
   M.showRewrite();
-  updateSteer();
   localStorage.setItem("view", view);
   reader.hidden = view !== "reader";
   chat.hidden = view !== "chat";
@@ -2198,6 +2290,48 @@ setInterval(() => {
 /* ------------------------------------------------------------ chat view */
 const chat = $("#chat");
 
+async function openProjectFile(href) {
+  const query = new URL(href).search;
+  try {
+    const {path, homePath, native} = await api("/api/chat-file/info" + query);
+    const windows = /Windows/i.test(navigator.userAgent);
+    const host = location.hostname;
+    const share = windows && !native && homePath && /^[\w.-]+$/.test(host) &&
+      !/^(localhost|127\.|.*\.localhost$)/i.test(host) && !/[\\:*?"<>|]/.test(homePath);
+    const local = share ? `//${host}/home/${homePath}` : path;
+    const items = [];
+    if (/\.pdf$/i.test(path) && (native || share)) {
+      items.push({icon:I.open, label:"Open in SumatraPDF",
+        desc:native ? "On this PC" : "Requires the Domus PDF handler on this PC",
+        onClick:async () => {
+          if (!native) {
+            const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(homePath)))
+              .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+            location.href = "domus-pdf://open/" + encoded;
+            return;
+          }
+          try { await api("/api/chat-file/sumatra" + query, {method:"POST"}); }
+          catch (err) { toast(err.message, "negative"); }
+        }});
+    }
+    if (share || native || !coarse) {
+      const encoded = local.split("/").map(encodeURIComponent).join("/").replace(/^([a-z])%3A/i,"$1:");
+      const url = native || share || /^(localhost|127\.|.*\.localhost$)/i.test(host)
+        ? "vscode://file" + (local.startsWith("/") ? "" : "/") + encoded
+        : `vscode://vscode-remote/ssh-remote+${host}${encoded}`;
+      items.push({icon:I.open, label:"Open in VS Code", desc:share ? "Windows home share" :
+        url.startsWith("vscode://file") ? "Local file" : "Requires Remote - SSH",
+        onClick:() => { location.href = url; }});
+    }
+    items.push({icon:I.text, label:"View in browser", onClick:() => window.open(href, "_blank", "noopener,noreferrer")});
+    items.push({icon:I.folder, label:"Copy file path", onClick:async () => {
+      try { await navigator.clipboard.writeText(windows ? local.replaceAll("/", "\\") : local); toast("Path copied"); }
+      catch { toast("Could not copy path", "negative"); }
+    }});
+    menu({title:path.split("/").pop(), desc:local, items, actions:[{label:"Cancel"}]});
+  } catch (err) { toast(err.message, "negative"); }
+}
+
 function chatLink(label, value, scope) {
   const raw = value.replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"');
   const web = /^https?:\/\//i.test(raw);
@@ -2218,7 +2352,7 @@ function chatLink(label, value, scope) {
   const image = /\.(?:png|jpe?g|gif|webp|avif)(?:[?#]|$)/i.test(raw);
   const preview = image && !web ? `<img class="chat-image" loading="lazy" alt="${label}" src="${esc(href)}">` : "";
   const load = image && web ? ` <button class="chip" data-preview="${esc(href)}">Load image</button>` : "";
-  return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label || "Image"}${preview}</a>${load}`;
+  return `<a${!web && !image ? " data-project-file" : ""} href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label || "Image"}${preview}</a>${load}`;
 }
 
 function inline(t, scope, format = true) {
@@ -2358,22 +2492,6 @@ function openShortcuts() {
     sendKeys(flat[+b.dataset.sc]);
   };
 }
-
-/* steering: while Claude works, Enter only queues. "Send now" queues and then delivers. */
-function currentStatus() {
-  const s = state.sessions.find((x) => x.name === state.current);
-  return s && s.command === "claude" && s.status ? s.status.state : null;
-}
-function updateSteer() {
-  const show = M.mode !== "chat" && !!state.current && currentStatus() === "running" && compose.value.trim().length > 0;
-  if ($("#steer").hidden === show) { $("#steer").hidden = !show; activate("view-term"); M.fitSoon(); }
-}
-compose.addEventListener("input", updateSteer);
-$("#btn-steer").addEventListener("pointerdown", (e) => e.preventDefault());
-$("#btn-steer").addEventListener("click", () => {
-  M.sendCompose(true, true);
-  updateSteer();
-});
 
 /* ------------------------------------------------------------ shared files */
 const files = { path: null, root: "~/shared", sig: "" };
@@ -2542,10 +2660,9 @@ async function showTerm(name) {
   reader.innerHTML = "";
   M.resetChat();
   setView(state.view);
-  updateSteer();
   await fontsReady;
   if (state.current !== name) return;
-  if (!M.term) { M.initTerm(); initScrollGesture(); }
+  if (!M.term) { M.initTerm(); }
   M.term.reset();
   activate("view-term"); // recompute toast offset now that the composer is laid out
   requestAnimationFrame(() => { if (state.current === name) { M.retry = 0; M.connect(); } });
@@ -2787,6 +2904,7 @@ function ensureConn(s) { if (s.name && !s.ws) { s.retry = 0; s.connect(); } }
 
 async function setPaneMode(p, mode) {
   const s = p.s;
+  if (mode !== "term") s.exitScroll();
   s.mode = mode;
   s.showRewrite();
   s.el.chat.hidden = !(s.name || s.past) || mode !== "chat";

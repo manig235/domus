@@ -132,7 +132,7 @@ from agy's `cache/last_conversations.json`; past ones from `conversation_summari
 | Pick a folder | Select **Existing folder** to browse or enter a project path. Starting from a project's own New session button uses that folder automatically. |
 | Type | Use the composer at the bottom (Korean IME works). ↑ sends the text and presses Enter. **Hold ↑** to insert without Enter. An empty ↑ is just Enter |
 | Special keys | Key bar: Esc, ⇧Tab (mode switch), arrows, ⏎, Tab, ^C, 1/2/3 (permission prompts), /, ^O, ^R |
-| Scroll back | Swipe down on the terminal (tmux copy mode). Tap the pill, or type anything, to return |
+| Scroll back | Swipe down or scroll up with a mouse or trackpad. Tap the history indicator or type to return to live output |
 | Images | 📎, paste into the composer, or share from Gallery → "Domus" (installed app only) |
 | Copy text | ⋯ → Screen text |
 
@@ -148,17 +148,25 @@ open/closed state are the same browser settings the desktop layout uses.
 Local links use the session host's project folder. Hidden paths, files outside the project
 (except uploaded images), and remote helper files are unavailable.
 
-**Steer a running agent.** Type guidance and select **Steer** or press Ctrl/⌘ + Enter.
-While Domus is waiting for the prompt, an empty **Steer** marks the first pending message for steering.
-Once the CLI accepts a message, Domus clears its local queue entry. For Claude Code, empty **Steer**
-also sends Ctrl+X Ctrl+S to deliver queued messages. Codex uses Enter. Antigravity uses Alt+M
-with its default Queue setting and Enter with a local Send Immediately setting. Customized CLI
-shortcuts may differ. Domus does not replay messages already handed to the CLI.
+**Open project documents.** Select a document link for browser viewing, copying its path, or
+opening it in VS Code. On a Windows PC connecting to a Linux server, this assumes the user's home
+directory is shared as `\\server\home` on the same hostname. Native Windows Domus can launch
+SumatraPDF from its standard install folders. For PDFs on a server, the optional
+`windows/install-pdf-handler.ps1` runs in Windows PowerShell on the viewing PC. It registers
+`domus-pdf` for the current user after confirmation. The handler asks before opening a PDF
+from the selected server's home share. It does not change the default PDF viewer.
 
-**Direct answers.** Open **Answer** to see the live terminal question in Chat. Use the keys shown
-by the agent to select an option or enter its text field. Type in **Direct answer** and select
-**Send answer** to paste and press Enter. This bypasses rewriting and the normal message queue.
-Check the live prompt first. The keys go straight to the active terminal.
+**Message delivery.** Use the normal Chat composer. Recognized Codex and Antigravity question
+prompts show the live question and navigation keys. Your reply bypasses rewriting.
+When Claude displays a queued-message shortcut, Domus offers **Send now** or **Keep queued**.
+For Antigravity's default queue mode, Domus holds a new message while the interrupt hint is visible.
+It sends the message on the next ready prompt if you take no action. Codex normally steers with Enter.
+Startup buffering and approval prompts do not require a steering decision. Ctrl/⌘ + Enter remains
+available for immediate guidance. CLI prompt wording and customized shortcuts can affect detection.
+
+**Terminal history.** New Codex sessions run inline to preserve scrollback. Existing fullscreen
+sessions without mouse reporting show a transcript on scroll when available. This view may omit
+terminal-only output. Windows uses the local terminal buffer for ordinary shell sessions.
 
 **Choice prompts in Chat.** When a session is waiting on a numbered choice (Claude permission prompt or AskUserQuestion,
 Codex approval), the chat view (phone and desktop) shows each option as a button with its full text. The server reads

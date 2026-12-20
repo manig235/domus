@@ -690,7 +690,7 @@ def agent_command(account: str, exe: str, model: str = "", resume: str = "", eff
         return cli + (" --no-server" if profile else "") + (f" --conversation {shlex.quote(resume)}" if resume else "") + \
             (f" --model {shlex.quote(model)}" if model else "") + (f" --effort {shlex.quote(effort)}" if effort else "")
     if agent != "claude":
-        return cli + (f" resume {shlex.quote(resume)}" if resume else "") + \
+        return cli + " --no-alt-screen" + (f" resume {shlex.quote(resume)}" if resume else "") + \
             (f" -m {shlex.quote(model)}" if model else "") + \
             (f" -c {shlex.quote('model_reasoning_effort=' + effort)}" if effort and agent == "codex" else "")
     cmd = shlex.quote(exe) + " run" + (f" {shlex.quote(account)}" if account != "auto" else "")
@@ -2694,6 +2694,35 @@ def chat_file(path: str, session: str = "", agent: str = "", sid: str = "", prof
                                  "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
+@app.get("/api/chat-file/info")
+def chat_file_info(path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None):
+    file = Path(chat_file(path, session, agent, sid, profile).path)
+    home = HOME.resolve()
+    return {"path": file.as_posix(), "homePath": file.relative_to(home).as_posix() if file.is_relative_to(home) else None,
+            "native": WINDOWS}
+
+
+@app.post("/api/chat-file/sumatra")
+def open_sumatra(request: Request, path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None):
+    if not WINDOWS or not request.scope.get(LOCAL_ACCESS):
+        raise HTTPException(403, "Open this file from the local Windows app.")
+    file = Path(chat_file(path, session, agent, sid, profile).path)
+    if file.suffix.lower() != ".pdf":
+        raise HTTPException(400, "Select a PDF file.")
+    for key in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"):
+        parent = os.environ.get(key)
+        if not parent:
+            continue
+        exe = Path(parent) / "SumatraPDF" / "SumatraPDF.exe"
+        if exe.is_absolute() and exe.is_file():
+            try:
+                subprocess.Popen([str(exe), str(file)], cwd=exe.parent)
+            except OSError as exc:
+                raise HTTPException(400, "Could not start SumatraPDF.") from exc
+            return {"opened": True}
+    raise HTTPException(404, "SumatraPDF was not found in its usual installation folders.")
+
+
 @app.get("/api/files")
 def api_files(path: str = ""):
     folder = shared_path(path)
@@ -2910,11 +2939,14 @@ def set_winsize(fd: int, rows: int, cols: int) -> None:
 WHEEL_UP, WHEEL_DOWN = "1b 5b 3c 36 34 3b 31 3b 31 4d", "1b 5b 3c 36 35 3b 31 3b 31 4d"  # SGR mouse wheel
 
 
-def scroll(name: str, lines: int) -> None:
+def scroll(name: str, lines: int) -> str | None:
     target = f"={name}:"
     flags = run(TMUX, "display-message", "-p", "-t", target,
                 "#{pane_in_mode} #{alternate_on} #{mouse_sgr_flag}").stdout.split()
     in_mode = flags[:1] == ["1"]
+    if not in_mode and flags[1:] == ["1", "0"]:
+        # Existing fullscreen sessions without mouse support have no tmux history.
+        return "transcript" if lines > 0 else None
     if not in_mode and flags[1:] == ["1", "1"]:
         # Fullscreen app with mouse reporting (Claude Code's fullscreen UI): there is no tmux
         # scrollback, so scroll the app itself with wheel events (~1 line per tick).
@@ -2994,7 +3026,8 @@ async def ws_terminal(ws: WebSocket, name: str):
             elif kind == "r":
                 set_winsize(master, msg.get("rows", 40), msg.get("cols", 80))
             elif kind == "s":
-                await asyncio.to_thread(scroll, name, int(msg.get("n", 0)))
+                if await asyncio.to_thread(scroll, name, int(msg.get("n", 0))) == "transcript":
+                    await ws.send_json({"t": "transcript"})
     except (WebSocketDisconnect, RuntimeError, ValueError, OSError):
         pass
     finally:

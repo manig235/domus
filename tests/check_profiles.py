@@ -105,7 +105,7 @@ class Profiles(unittest.TestCase):
 
             server.api_create(server.NewSession(name="default", dir=str(self.root), account=agent))
             default_args = self.tmux.call_args.args
-            self.assertEqual(shlex.split(default_args[10].split("; ", 1)[0]), [f"/bin/{agent}"])
+            self.assertEqual(shlex.split(default_args[10].split("; ", 1)[0]), [f"/bin/{agent}"] + (["--no-alt-screen"] if agent == "codex" else []))
             self.assertNotIn("@profile", default_args)
 
     def test_session_listing_uses_current_profile_label(self):
@@ -131,7 +131,7 @@ class Profiles(unittest.TestCase):
 
             server.api_create(server.NewSession(name="resume-default", resume=sid, profile=""))
             args = self.tmux.call_args.args
-            self.assertEqual(shlex.split(args[10].split("; ", 1)[0]), ["/bin/codex", "resume", sid])
+            self.assertEqual(shlex.split(args[10].split("; ", 1)[0]), ["/bin/codex", "--no-alt-screen", "resume", sid])
             server.remember_transcript.assert_called_with("resume-default", "default.jsonl")
 
 

@@ -231,7 +231,7 @@ u = "0123abcd-0000-0000-0000-000000000000"
 assert server.agent_command("auto", "/c") == "/c run"
 assert server.agent_command("2", "/c", "opus", u) == f"/c run 2 -- --model opus --resume {u}"
 assert server.agent_command("auto", "/c", resume=u) == f"/c run -- --resume {u}"
-assert server.agent_command("codex", "/x", "gpt-6.2-sol", u) == f"/x resume {u} -m gpt-6.2-sol"
+assert server.agent_command("codex", "/x", "gpt-6.2-sol", u) == f"/x --no-alt-screen resume {u} -m gpt-6.2-sol"
 assert server.agent_command("gemini", "/g", "gemini-4-neon", u) == f"/g --conversation {u} --model gemini-4-neon"
 
 # a new or /clear'd session must not show the folder's previous conversation
@@ -290,8 +290,8 @@ for agent, bad in [("claude", "ultra"), ("codex", "high; rm -rf ~"), ("gemini", 
         pass
 assert server.agent_command("auto", "/c", "opus", effort="max") == "/c run -- --model opus --effort max"
 assert server.agent_command("auto", "/c", resume=u, effort="low") == f"/c run -- --effort low --resume {u}"
-assert server.agent_command("codex", "/x", "gpt-6.2-sol", effort="xhigh") == "/x -m gpt-6.2-sol -c model_reasoning_effort=xhigh"
-assert server.agent_command("codex", "/x", effort="low") == "/x -c model_reasoning_effort=low"
+assert server.agent_command("codex", "/x", "gpt-6.2-sol", effort="xhigh") == "/x --no-alt-screen -m gpt-6.2-sol -c model_reasoning_effort=xhigh"
+assert server.agent_command("codex", "/x", effort="low") == "/x --no-alt-screen -c model_reasoning_effort=low"
 assert server.agent_command("gemini", "/g", "gemini-4-carbon", effort="low") == "/g --model gemini-4-carbon --effort low"
 assert "ultra" not in server.EFFORTS  # Codex offers Ultra; Claude doesn't, so neither does this app
 
@@ -558,6 +558,25 @@ with tempfile.TemporaryDirectory() as tmp:
         blocked.append("linked.md")
     with patch.object(server, "find_pane", return_value={"path":str(root)}):
         assert server.chat_file("notes.sty", session="a").media_type == "text/plain"
+        with patch.object(server, "HOME", root.parent):
+            assert server.chat_file_info("notes.sty", session="a")["homePath"] == "project/notes.sty"
+        from types import SimpleNamespace
+        with patch.object(server, "WINDOWS", True), patch.object(server.subprocess, "Popen") as launch:
+            request = SimpleNamespace(scope={server.LOCAL_ACCESS:True})
+            (root / "test.pdf").write_bytes(b"%PDF")
+            exe = root / "SumatraPDF" / "SumatraPDF.exe"
+            exe.parent.mkdir()
+            exe.touch()
+            with patch.dict(os.environ, {"LOCALAPPDATA":str(root)}):
+                assert server.open_sumatra(request, "test.pdf", session="a") == {"opened": True}
+                launch.assert_called_once_with([str(exe),str(root / "test.pdf")],cwd=exe.parent)
+            for scope, filename in [({}, "test.pdf"), (request.scope, "notes.sty")]:
+                try:
+                    server.open_sumatra(SimpleNamespace(scope=scope), filename, session="a")
+                except server.HTTPException as err:
+                    assert err.status_code in (403,400)
+                else:
+                    raise AssertionError(filename)
         assert server.chat_file(str(root / "plot.png"), session="a").media_type == "image/png"
         for name in blocked:
             try:
