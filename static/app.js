@@ -2332,7 +2332,7 @@ async function openProjectFile(href) {
   try {
     const {path, homePath, native} = await api("/api/chat-file/info" + query);
     const windows = /Windows/i.test(navigator.userAgent);
-    const host = location.hostname;
+    const host = shareHost();
     const share = windows && !native && homePath && /^[\w.-]+$/.test(host) &&
       !/^(localhost|127\.|.*\.localhost$)/i.test(host) && !/[\\:*?"<>|]/.test(homePath);
     const local = share ? `//${host}/home/${homePath}` : path;
@@ -3426,7 +3426,7 @@ async function openProjectFolder(cwd) {
   }
   const relative = cwd === "~" ? "." : cwd.slice(2);
   // No helper needed: copy the Samba path on the host serving this page (the Tailscale name) for Explorer's address bar.
-  const unc = `\\\\${location.hostname}\\home` + (relative === "." ? "" : "\\" + relative.replaceAll("/", "\\"));
+  const unc = `\\\\${shareHost()}\\home` + (relative === "." ? "" : "\\" + relative.replaceAll("/", "\\"));
   navigator.clipboard?.writeText(unc).then(
     () => toast(`Copied ${unc} — paste it in File Explorer's address bar (Win+E, Ctrl+L, Ctrl+V)`, "positive", 6000),
     () => {});
@@ -3555,6 +3555,17 @@ window.addEventListener("themechange", () => {
   if (readerCapture) renderReader(readerAtBottom());
 });
 $("#desk-theme").addEventListener("click", cycleTheme);
+// Windows share host for \\host\home paths: defaults to this page's host; set it when Windows reaches Samba by another name/IP
+const shareHost = () => localStorage.getItem("shareHost") || location.hostname;
+function renderShareHost() { $("#desk-share-val").textContent = shareHost(); }
+$("#desk-share").addEventListener("click", () => {
+  const v = prompt("Server name or IP you use in File Explorer (\\\\<this>\\home). Empty = this page's host.", shareHost());
+  if (v === null) return;
+  if (v.trim() && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,251}[A-Za-z0-9]$/.test(v.trim())) { toast("Enter just a hostname or IP", "negative"); return; }
+  v.trim() ? localStorage.setItem("shareHost", v.trim()) : localStorage.removeItem("shareHost");
+  renderShareHost();
+});
+renderShareHost();
 renderTheme();
 
 $("#desk-notify").addEventListener("click", async () => {
