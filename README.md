@@ -172,8 +172,9 @@ Creating a new session also uses an empty pane first, then the least recently ac
 
 Each pane keeps the current session and five previous entries. Use the back arrow or **Alt + backquote**
 to switch to the previous entry, or open the count menu to choose one. Closing or popping out the current
-entry reveals the one below it. To clear background entries, click the count, check the entries and choose
-**Remove**. The current pane stays open and the removed sessions keep running.
+entry reveals the one below it. Drag an entry from the count menu onto another pane to open it there.
+The source pane stays open and the destination keeps its previous session in its history.
+Use **×** to remove a history entry and leave the session running.
 The browser remembers the stacks, drafts and Chat or Terminal view across reloads.
 
 Reducing the pane count combines stacks and keeps the focused session visible. Expanding restores the
@@ -252,6 +253,19 @@ Anyone who can use this app can type into those Windows sessions, same as with t
 Server side: `WS /api/remote` (the wrapper), `POST /api/windows/upload?path=&offset=&mtime=` (only the CLIs' transcript
 folders and file types, 256 MB cap; `offset` appends to a growing `.jsonl`), `GET /api/windows/files`.
 Tests: `.venv/bin/python tests/check_windows.py` (runs the server, `wm`'s link and uploader on Linux with a plain pty).
+
+## Optional prompt rewriting
+
+In agent Chat, click the sparkle button and choose a provider under **Setup → Auto-rewrite prompts**.
+The setting starts off and applies across panes in this browser. Click the active sparkle to turn it off.
+Domus sends your draft to the selected Claude or Codex CLI (default account) or Gemini API on the host.
+This extra request may cost money. The edited prompt goes directly to the session without a review step.
+The editor is asked to preserve your language and intent, but wording changes can affect meaning.
+Keep rewriting off for sensitive or exact instructions.
+
+Terminal input, shell sessions, slash commands and approval buttons bypass rewriting.
+If editing fails, Domus restores the original draft. Cancel from the status line to stop delivery.
+A provider request already in progress may still finish.
 
 ## Language Coach
 

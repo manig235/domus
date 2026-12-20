@@ -84,4 +84,17 @@ with patch.dict(os.environ, {"GEMINI_API_KEY": ""}), patch.object(server, "urlop
     assert server.run_coach(server.CoachSettings(provider="gemini"), english) is None
     request.assert_not_called()
 
+with patch.object(server, "run_text_model", return_value=json.dumps({"prompt":"원인을 찾아줘"})) as model:
+    body = server.RewriteRequest(provider="codex", text="원인 좀")
+    assert server.rewrite_prompt(body) == {"prompt":"원인을 찾아줘"}
+    assert model.call_args.args[3] == body.text and not model.call_args.args[4].exists()
+    for bad in (None, "invalid", *[json.dumps({"prompt":v}) for v in ("", "/help", "!run", "a\x1b[201~")]):
+        model.return_value = bad
+        try:
+            server.rewrite_prompt(body)
+        except server.HTTPException as error:
+            assert error.status_code == 502
+        else:
+            raise AssertionError(bad)
+
 print("ok")

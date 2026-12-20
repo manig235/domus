@@ -9,14 +9,19 @@ async function check(browser, mobile) {
   const page = await browser.newPage({ viewport: mobile ? {width:390,height:844} : {width:1440,height:900},
     hasTouch: mobile, isMobile: mobile });
   page.setDefaultTimeout(4500);
-  const errors = [];
+  const errors = [], rewrites = [];
   page.on("pageerror", e => errors.push(e.message));
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.hostname !== "domus.test") return route.abort();
+    if (url.pathname === "/api/rewrite") {
+      rewrites.push(route.request().postDataJSON());
+      return rewrites.length === 1 ? route.fulfill({json:{prompt:"원인을 찾아줘"}}) :
+        route.fulfill({status:502,json:{detail:"offline"}});
+    }
     if (url.pathname.startsWith("/api/")) return route.fulfill({json:{
       sessions: ["first", "other"].map(name => ({ name, agent:name === "other" ? "gemini" : "codex", path:"~/project", activity:1 })),
-      folders:[], accounts:[], profiles:[], items:[], same:true,
+      providers:{codex:true}, folders:[], accounts:[], profiles:[], items:[], same:true,
     }});
     return route.fulfill({path:path.join(__dirname, "../static", url.pathname === "/" ? "index.html" : url.pathname)});
   });
@@ -103,6 +108,23 @@ async function check(browser, mobile) {
   await page.waitForFunction(n => inputs.length >= n + 2, expected.length);
   expected.push(["/ws/other",paste("after trust")],["/ws/other","\r"]);
   assert.deepEqual(await page.evaluate(() => inputs),expected);
+  assert.deepEqual(rewrites, []);
+  const toggle = page.locator(".rewrite:visible").first();
+  await toggle.click();
+  await page.selectOption("#rewrite-provider","codex");
+  await page.click("#setup-close");
+  await send("원인 좀");
+  await page.waitForFunction(n => inputs.length >= n + 2, expected.length);
+  expected.push(["/ws/other",paste("원인을 찾아줘")],["/ws/other","\r"]);
+  await send("/help");
+  await page.waitForFunction(n => inputs.length >= n + 2, expected.length);
+  expected.push(["/ws/other",paste("/help")],["/ws/other","\r"]);
+  await send("restore me");
+  await page.waitForFunction(el => el.value === "restore me", await compose.elementHandle());
+  assert.deepEqual(rewrites, ["원인 좀","restore me"].map(text => ({provider:"codex",text})));
+  assert.deepEqual(await page.evaluate(() => inputs), expected);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
   assert.deepEqual(errors,[]);
   console.log(mobile ? "mobile passed" : "desktop passed");
   await page.close();

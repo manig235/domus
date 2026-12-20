@@ -244,6 +244,44 @@ const setupStart = $("#setup-start");
 let offerSetup = false;
 let setupCheck;
 
+const rewriteSelect = $("#rewrite-provider");
+const rewriteKey = "domusRewriteProvider";
+const rewriteNames = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+function rewriteProvider() {
+  const value = localStorage.getItem(rewriteKey);
+  return Object.hasOwn(rewriteNames, value) ? value : "";
+}
+function syncRewriteSettings() {
+  const provider = rewriteProvider();
+  rewriteSelect.value = provider;
+  for (const s of [M, ...desk.panes.map(p => p.s)]) {
+    s.showRewrite();
+    if (!s.pasting && s.prompts.some(item => item.provider && item.provider !== provider)) {
+      s.restorePrompts();
+      s.setStatus(null);
+    }
+  }
+}
+rewriteSelect.addEventListener("change", () => {
+  localStorage.setItem(rewriteKey, rewriteSelect.value);
+  syncRewriteSettings();
+});
+window.addEventListener("storage", e => { if (e.key === rewriteKey) syncRewriteSettings(); });
+
+async function loadRewriteProviders(signal) {
+  rewriteSelect.value = rewriteProvider();
+  const options = [...rewriteSelect.options].slice(1);
+  for (const option of options) option.disabled = true;
+  try {
+    const { providers } = await api("/api/coach", { signal });
+    if (signal.aborted) return;
+    for (const option of options) {
+      option.disabled = !providers?.[option.value];
+      option.textContent = option.textContent.replace(/ · unavailable$/, "") + (option.disabled ? " · unavailable" : "");
+    }
+  } catch { /* Keep Off available even when the host cannot be reached. */ }
+}
+
 async function openSetup() {
   if (setupDialog.open) return;
   offerSetup = false;
@@ -251,6 +289,7 @@ async function openSetup() {
   setupCheck = new AbortController();
   const { signal } = setupCheck;
   setupDialog.showModal();
+  loadRewriteProviders(signal);
   setupStatus.textContent = "Checking for tools…";
   setupTools.replaceChildren();
   setupStart.disabled = true;
@@ -293,6 +332,7 @@ async function loadSessions() {
     const { sessions, windowsLocal: local } = await api("/api/sessions");
     if (local) showWindowsTools();
     state.sessions = sessions;
+    for (const s of openSessions()) s.showRewrite();
     if (desk.built) {
       const live = new Set(sessions.map((s) => s.name));
       let changed = false;
@@ -785,6 +825,25 @@ class Sess {
       size: { cols: 120, rows: 40 }, // used until a visible terminal has been fitted
       chatVersion: "", chatBusy: false, chatTick: 0, openGroups: new Set(), uploads: [],
     });
+    const field = el.compose.closest(".field-dark");
+    if (field) {
+      const button = this.rewriteButton = document.createElement("button");
+      button.type = "button";
+      button.className = "icon-btn rewrite";
+      button.hidden = true;
+      button.innerHTML = I.sparkle;
+      button.onclick = () => {
+        if (rewriteProvider()) {
+          localStorage.removeItem(rewriteKey);
+          syncRewriteSettings();
+          toast("Auto-rewrite off");
+        } else {
+          openSetup();
+          rewriteSelect.focus();
+        }
+      };
+      field.before(button);
+    }
     this.bindCompose();
     this.bindChat();
     el.status.addEventListener("click", () => {
@@ -967,7 +1026,44 @@ class Sess {
     else localStorage.removeItem(`draft:${this.name}`);
   }
 
+  showRewrite() {
+    const button = this.rewriteButton;
+    if (!button) return;
+    const provider = rewriteProvider();
+    button.hidden = this.mode !== "chat" || !this.name || !AGENTS.includes(agentOf(sessionInfo(this.name)));
+    button.setAttribute("aria-pressed", String(!!provider));
+    button.title = provider ? `Turn off auto-rewrite (${rewriteNames[provider]})` : "Set up AI prompt rewriting";
+    button.setAttribute("aria-label", button.title);
+  }
+
+  async rewrite(item) {
+    const controller = this.rewriteRequest = new AbortController();
+    this.setStatus(`Rewriting with ${rewriteNames[item.provider]} · cancel`);
+    try {
+      const { prompt } = await api("/api/rewrite", {
+        method: "POST", signal: controller.signal,
+        body: JSON.stringify({ provider: item.provider, text: item.source }),
+      });
+      if (this.prompts[0] !== item || controller.signal.aborted) return;
+      if (typeof prompt !== "string" || !prompt.trim() || item.provider !== rewriteProvider()) throw new Error();
+      item.edited = prompt + (item.suffix && !/^\s/.test(item.suffix) ? " " : "") + item.suffix;
+    } catch (err) {
+      if (controller.signal.aborted || this.prompts[0] !== item) return;
+      this.restorePrompts();
+      this.setStatus(null);
+      toast("Rewrite failed. Your original draft was restored. Check Setup or turn auto-rewrite off.", "cautionary", 6000);
+    } finally {
+      if (this.rewriteRequest === controller) {
+        this.rewriteRequest = null;
+        this.flushPrompts();
+      }
+    }
+  }
+
   restorePrompts() {
+    this.rewriteRequest?.abort();
+    this.rewriteRequest = null;
+    this.pasting = false;
     clearTimeout(this.promptTimer);
     this.promptTimer = null;
     if (!this.prompts.length) return;
@@ -997,7 +1093,13 @@ class Sess {
 
   flushPrompts(settled = false) {
     const sock = this.ws;
-    if (!this.prompts.length || this.promptTimer) return;
+    if (!this.prompts.length || this.promptTimer || this.rewriteRequest) return;
+    const item = this.prompts[0];
+    if (item.provider && item.provider !== rewriteProvider()) {
+      this.restorePrompts();
+      this.setStatus(null);
+      return;
+    }
     if (sock?.readyState !== WebSocket.OPEN || !this.promptReady()) {
       this.setStatus(`${this.prompts.length} queued · ${coarse ? "tap" : "click"} to edit`);
       return;
@@ -1011,8 +1113,10 @@ class Sess {
       return;
     }
     this.setStatus(null);
-    const { text, steer, withEnter } = this.prompts[0];
-    this.sendInput(`\x1b[200~${text}\x1b[201~`);
+    if (item.provider && !item.edited) return this.rewrite(item);
+    const { text, steer, withEnter } = item;
+    this.pasting = true;
+    this.sendInput(`\x1b[200~${item.edited || text}\x1b[201~`);
     // Keep the paste, Enter and optional steer together even with rapid submissions.
     this.promptTimer = setTimeout(() => {
       if (this.ws !== sock || sock.readyState !== WebSocket.OPEN) {
@@ -1026,6 +1130,7 @@ class Sess {
         return;
       }
       if (withEnter) this.sendInput("\r");
+      this.pasting = false;
       this.prompts.shift();
       this.saveDraft();
       this.promptTimer = setTimeout(() => {
@@ -1052,7 +1157,13 @@ class Sess {
     if (this.mode === "chat" && this.trust && !text) return;
     const queued = this.mode === "chat" && text && (withEnter || this.trust);
     if (text) {
-      if (queued) this.prompts.push({ text, steer, withEnter });
+      if (queued) {
+        const source = c.value;
+        const rewrite = withEnter && AGENTS.includes(agentOf(sessionInfo(this.name))) &&
+          source.trim() && !/^(?:[\/!$]|```|(?:y|n|yes|no|네|아니요|확인|취소|\d+)$)/i.test(source.trim());
+        this.prompts.push({ text, steer, withEnter, source, suffix: text.slice(source.length),
+          provider: rewrite ? rewriteProvider() : "" });
+      }
       else this.sendInput(`\x1b[200~${text}\x1b[201~`);
       c.value = "";
       this.grow();
@@ -1899,6 +2010,7 @@ function setView(view) {
   state.view = view;
   state.reader = view === "reader";
   M.mode = view;
+  M.showRewrite();
   localStorage.setItem("view", view);
   reader.hidden = view !== "reader";
   chat.hidden = view !== "chat";
@@ -2332,6 +2444,8 @@ const DESK_KEY = WIN ? `desk:${WIN}` : "desk";
 const deskMQ = matchMedia(WIN ? "(pointer: fine)" : "(min-width: 640px) and (pointer: fine)");
 const PRESETS = [1, 2, 4];
 const AGENTS = ["claude", "codex", "gemini"];
+const STACK_MIME = "application/x-domus-stack";
+let stackDrag = null;
 const SESSION_MIME = "application/x-mcc-session";
 const FOLDER_MIME = "application/x-mcc-folder";
 const SUB_MIME = "application/x-mcc-subagent";
@@ -2457,7 +2571,13 @@ function buildDesk() {
       const kind = dragKind(e);
       if (!kind) return;
       e.preventDefault();
-      if (kind === "session") placeIn(p, e.dataTransfer.getData(SESSION_MIME));
+      if (kind === "stack") {
+        const drag = stackDrag;
+        if (!drag || drag.pane === p || !drag.pane.stack.includes(drag.entry)) return;
+        const { name, past, mode } = drag.entry;
+        assignPane(p, name, mode, past);
+        focusPane(p.i);
+      } else if (kind === "session") placeIn(p, e.dataTransfer.getData(SESSION_MIME));
       else if (kind === "sub") {
         let b = null;
         try { b = JSON.parse(e.dataTransfer.getData(SUB_MIME)); } catch { /* not ours */ }
@@ -2473,6 +2593,7 @@ function buildDesk() {
 
 function dragKind(e) {
   const types = [...(e.dataTransfer?.types || [])];
+  if (stackDrag && types.includes(STACK_MIME)) return "stack";
   return types.includes(SESSION_MIME) ? "session" : types.includes(SUB_MIME) ? "sub" : types.includes("Files") ? "files" : null;
 }
 
@@ -2486,6 +2607,7 @@ function ensureConn(s) { if (s.name && !s.ws) { s.retry = 0; s.connect(); } }
 async function setPaneMode(p, mode) {
   const s = p.s;
   s.mode = mode;
+  s.showRewrite();
   s.el.chat.hidden = !(s.name || s.past) || mode !== "chat";
   s.el.term.hidden = !s.name || mode !== "term";
   p.root.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
@@ -2535,46 +2657,57 @@ function popOut(p) {
 const entryLabel = (x) => x.name || x.past.title || x.past.id;
 
 function openStack(p, anchor) {
-  // Keep references, not indices: a background session can end while the list is open.
-  const entries = [...p.stack];
-  const dialog = document.createElement("dialog");
-  dialog.className = "stack-menu";
-  dialog.setAttribute("aria-label", "Previous sessions");
-  dialog.innerHTML = `<header><strong>Previous sessions</strong>
-    <button class="icon-btn" aria-label="Close stack menu" data-dismiss>${I.close}</button></header>
-    <div class="stack-list">${entries.map((entry, i) => {
-      const label = esc(entryLabel(entry));
-      return `<div><label><input type="checkbox" value="${i}" aria-label="Select ${label}"></label>
-        <button data-recall="${i}" title="${label}"><span>${label}</span><small>${entry.mode === "term" ? "Terminal" : "Chat"}</small></button></div>`;
-    }).join("")}</div>
-    <footer><small>Sessions keep running.</small><button class="btn sm solid primary" data-remove disabled>Remove</button></footer>`;
-  const remove = $("[data-remove]", dialog);
-  const checked = () => [...dialog.querySelectorAll("input:checked")].map(box => entries[box.value]);
-  dialog.onchange = () => {
-    const count = checked().length;
-    remove.disabled = !count;
-    remove.textContent = count ? `Remove (${count})` : "Remove";
-  };
-  dialog.onclick = e => {
-    if (e.target === dialog || e.target.closest("[data-dismiss]")) return dialog.close();
-    const row = e.target.closest("[data-recall]");
-    if (row) {
-      dialog.close();
-      recallPane(p, p.stack.indexOf(entries[row.dataset.recall]));
-    } else if (e.target.closest("[data-remove]")) {
-      const selected = new Set(checked());
-      p.stack = p.stack.filter(entry => !selected.has(entry));
-      dialog.close();
+  // A non-modal popover lets the other panes receive the drop. Keep the source
+  // mounted until dragend, even if its stack empties during the move.
+  const menu = document.createElement("div");
+  menu.className = "stack-menu";
+  menu.popover = "auto";
+  menu.setAttribute("role", "dialog");
+  menu.setAttribute("aria-label", "Previous sessions");
+  menu.innerHTML = `<header><strong>Previous sessions</strong>
+    <button class="icon-btn" aria-label="Close stack menu">${I.close}</button></header>
+    <div class="stack-list"></div><footer><small>Drag to another pane or click to switch.</small></footer>`;
+  $("header button", menu).onclick = () => menu.hidePopover();
+  for (const [i, entry] of p.stack.entries()) {
+    const row = document.createElement("div");
+    const label = esc(entryLabel(entry));
+    row.innerHTML = `<button draggable="true" data-recall="${i}" title="${label}">
+      <span class="grip" aria-hidden="true">⠿</span><span>${label}</span><small>${entry.mode === "term" ? "Terminal" : "Chat"}</small>
+      </button><button class="icon-btn" aria-label="Remove ${label} from stack" title="Remove from stack (session keeps running)">${I.close}</button>`;
+    const item = $("[data-recall]", row);
+    item.onclick = () => { menu.hidePopover(); recallPane(p, p.stack.indexOf(entry)); };
+    item.ondragstart = e => {
+      if (!p.stack.includes(entry)) { e.preventDefault(); return; }
+      stackDrag = { pane: p, entry };
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData(STACK_MIME, String(i));
+      requestAnimationFrame(() => menu.classList.add("dragging"));
+    };
+    item.ondragend = () => {
+      stackDrag = null;
+      desk.panes.forEach(q => q.root.classList.remove("drop"));
+      menu.hidePopover();
+    };
+    $(".icon-btn", row).onclick = () => {
+      p.stack = p.stack.filter(x => x !== entry);
+      row.remove();
       saveLayout();
       renderPaneHead(p);
+      if (!p.stack.length) menu.hidePopover();
+    };
+    $(".stack-list", menu).append(row);
+  }
+  menu.ontoggle = e => {
+    if (e.newState === "closed") {
+      if (stackDrag?.pane === p) stackDrag = null;
+      menu.remove();
     }
   };
-  dialog.onclose = () => dialog.remove();
-  document.body.append(dialog);
-  dialog.showModal();
+  document.body.append(menu);
+  menu.showPopover();
   const rect = anchor.getBoundingClientRect();
-  dialog.style.left = Math.max(8, Math.min(rect.left, innerWidth - dialog.offsetWidth - 8)) + "px";
-  dialog.style.top = Math.max(8, Math.min(rect.bottom + 5, innerHeight - dialog.offsetHeight - 8)) + "px";
+  menu.style.left = Math.max(8, Math.min(rect.left, innerWidth - menu.offsetWidth - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(rect.bottom + 5, innerHeight - menu.offsetHeight - 8)) + "px";
 }
 
 function recallPane(p, index) {
@@ -2773,7 +2906,7 @@ function renderPaneHead(p) {
     const back = $("[data-back]", stack);
     back.title = `Previous · ${previous} (Alt+Backquote)`;
     back.setAttribute("aria-label", `Back to ${previous}`);
-    $("[data-stack]", stack).title = "Switch or remove previous sessions";
+    $("[data-stack]", stack).title = "Switch, drag or remove previous sessions";
     $("span", stack).textContent = p.stack.length + 1;
   }
   const name = p.s.name, past = p.s.past, s = sessionInfo(name), agent = past ? past.agent : agentOf(s);

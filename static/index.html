@@ -243,6 +243,16 @@
   <div class="setup-body t-body2">
     <p class="setup-tagline">Many agents. One home.</p>
     <p id="setup-intro">Start with a shell on the machine running Domus. Choose a folder, name your session, and select Create.</p>
+    <section class="setup-rewrite">
+      <label for="rewrite-provider" class="t-label1">Auto-rewrite prompts</label>
+      <p id="rewrite-note">Before sending, the selected AI edits your Chat message for clarity in the same language. The edited version goes directly to your agent. This extra request uses the provider’s default account and may cost money. Applies to all panes in this browser.</p>
+      <select id="rewrite-provider" aria-describedby="rewrite-note">
+        <option value="">Off</option>
+        <option value="claude">Claude CLI · Haiku</option>
+        <option value="codex">Codex CLI</option>
+        <option value="gemini">Gemini API · GEMINI_API_KEY</option>
+      </select>
+    </section>
     <section class="setup-coach" aria-labelledby="setup-coach-title">
       <h3 class="t-label1" id="setup-coach-title">Optional Language Coach</h3>
       <p>Get English grammar notes and translations under your messages in Chat view.</p>
