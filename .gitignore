@@ -9,6 +9,7 @@ android/build/
 *.jks
 
 /build/
+/src-build/
 /dist/
 /*.egg-info/
 
