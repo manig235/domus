@@ -209,6 +209,9 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         try:
             logging.basicConfig(filename="domus-test-error.txt", level=logging.ERROR)
+            import faulthandler
+            hang_log = open("domus-test-error.txt", "a")  # noqa: SIM115  kept open for the watchdog
+            faulthandler.dump_traceback_later(120, exit=True, file=hang_log)  # a hang prints every thread's stack
             self_test()
         except Exception:
             logging.exception("Installed app self-test failed")
