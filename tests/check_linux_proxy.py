@@ -82,7 +82,8 @@ def serve(app):
     s.close()
     srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="off",
                                        proxy_headers=False))
-    threading.Thread(target=srv.run, daemon=True).start()
+    srv.thread = threading.Thread(target=srv.run, daemon=True)
+    srv.thread.start()
     while not srv.started:
         time.sleep(0.05)
     return srv, port
@@ -200,4 +201,6 @@ with patch.object(server, "WINDOWS", True), patch.object(server, "LINUX_FILE", t
 
 for srv, _ in servers:
     srv.should_exit = True
+for srv, _ in servers:
+    srv.thread.join(10)  # Python 3.11 can segfault at exit while server threads still run
 print("check_linux_proxy: ok")
