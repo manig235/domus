@@ -19,6 +19,7 @@ import secrets
 import shlex
 import shutil
 import signal
+import socket
 import sqlite3
 import stat
 import struct
@@ -41,7 +42,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 WINDOWS = os.name == "nt"
-WINDOWS_VERSION = "0.2.0-beta.5"  # the Windows desktop release; windows/build.ps1 passes it to the installer
+WINDOWS_VERSION = "0.2.0-beta.6"  # the Windows desktop release; windows/build.ps1 passes it to the installer
 if WINDOWS:
     from . import native
 else:
@@ -72,12 +73,14 @@ TAILSCALE = shutil.which("tailscale") or "/usr/bin/tailscale"
 LOOPBACK = {"127.0.0.1", "::1"}
 LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.I)
 LOCAL_ACCESS = "domus.local_access"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: start console programs without a console window
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     task = asyncio.create_task(codex_watch())
     yield
     task.cancel()
+    stop_linux_tunnel()
     if WINDOWS:
         for pane in native.sessions():
             await asyncio.to_thread(native.stop, pane["name"])
@@ -211,7 +214,7 @@ async def guard(request: Request, call_next):
 
 def run(*args: str, timeout: float = 10) -> subprocess.CompletedProcess:
     return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout,
-                          creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
+                          creationflags=NO_WINDOW)
 
 
 def tmux(*args: str) -> str:
@@ -407,8 +410,26 @@ def api_sessions():
         del _status[gone]
     result = {"sessions": sessions + [r.pane() for r in list(_remote.values())], "projectNames": _project_names}
     if WINDOWS:
-        result.update(windowsLocal=True, home=str(HOME), linuxServer=linux_base())
+        result.update(windowsLocal=True, home=str(HOME), linuxServer=linux_target(), linuxState=linux_state())
+    else:
+        result["shareHost"] = share_host()
     return result
+
+
+_share: tuple[float, str] = (0.0, "")
+
+
+def share_host() -> str:
+    """This server's Tailscale IPv4: the name Windows File Explorer reaches its Samba share by (\\\\ip\\home)."""
+    global _share
+    if time.monotonic() - _share[0] > 600 or not _share[0]:
+        ip = ""
+        with contextlib.suppress(OSError, subprocess.SubprocessError, ValueError, IndexError):
+            out = run(TAILSCALE, "ip", "-4", timeout=3)
+            if out.returncode == 0:
+                ip = str(ipaddress.IPv4Address(out.stdout.split()[0]))
+        _share = time.monotonic(), ip
+    return _share[1]
 
 
 @app.get("/api/accounts")
@@ -3374,13 +3395,20 @@ def api_windows_files():
 
 # ---------------------------------------------------------------- Linux server, reached from the Windows app
 # The native Windows page lists a Linux Domus's sessions next to its own. This server is the client: the page never
-# talks to Linux, and nothing of the browser's (Origin, Cookie) is forwarded. Linux checks this PC's Tailscale identity.
+# talks to Linux, and nothing of the browser's (Origin, Cookie) is forwarded. Normally the app reaches Linux through
+# an OpenSSH tunnel (like VS Code Remote-SSH): requests arrive on Linux's loopback with a 127.0.0.1 Host and no proxy
+# headers, which Linux's authorized() admits as local; the SSH login is the authentication. A stored https:// address
+# (Tailscale Serve, the first version) still works and is checked by Linux against this PC's Tailscale identity.
 
 LINUX_FILE = PROFILE_ROOT.parent / "linux-server.json"
 LINUX_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
 LINUX_DENY = {"events", "linux", "notify", "remote", "windows"}  # streaming or loopback/wrapper-only upstream routes
 LINUX_HEADERS = ("content-type", "content-disposition", "content-security-policy")
-_linux: dict[str, str] = {}
+LINUX_DOMUS_PORT = 8420  # where the Linux service listens on its loopback
+# user@host[:port]; it becomes one ssh argv element after "--", so no leading "-", spaces or shell characters
+SSH_TARGET = re.compile(r"(?:([A-Za-z0-9_][A-Za-z0-9._-]{0,31})@)?([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)"
+                        r"(?::([0-9]{1,5}))?")
+_linux: dict = {}
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -3405,13 +3433,157 @@ def linux_url(raw: str) -> str:
     return f"{u.scheme}://{host}" + (f":{port}" if port else "")
 
 
-def linux_base() -> str:
-    if "url" not in _linux:
+def ssh_target(raw: str) -> str:
+    """A normalized user@host[:port] OpenSSH destination (host may be an ~/.ssh/config alias)."""
+    m = SSH_TARGET.fullmatch(raw.strip())
+    if not m or (m[3] and not 1 <= int(m[3]) <= 65535):
+        raise HTTPException(400, "Enter the server as user@host, like me@my-server or me@100.64.0.1:22")
+    user, host, port = m.groups()
+    return (f"{user}@" if user else "") + host.lower() + (f":{int(port)}" if port and int(port) != 22 else "")
+
+
+def ssh_dest(target: str) -> tuple[str, str]:
+    user, host, port = SSH_TARGET.fullmatch(target).groups()
+    return (f"{user}@{host}" if user else host), str(int(port or 22))
+
+
+def ssh_exe(name: str = "ssh") -> str | None:
+    """Windows' built-in OpenSSH client first (Git's ssh on PATH keeps keys elsewhere)."""
+    builtin = Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", name + ".exe")
+    return str(builtin) if WINDOWS and builtin.is_file() else shutil.which(name)
+
+
+def ssh_argv(ssh: str, target: str, local_port: int) -> list[str]:
+    dest, port = ssh_dest(target)
+    return [ssh, "-N", "-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new", "-p", port,
+            "-L", f"127.0.0.1:{local_port}:127.0.0.1:{LINUX_DOMUS_PORT}", "--", dest]
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Tunnel:
+    """One background `ssh -N -L` to the Linux Domus, restarted with backoff; stops retrying on an auth failure."""
+
+    def __init__(self, target: str):
+        self.target, self.port, self.proc = target, 0, None
+        self.state, self.detail = "connecting", ""
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def base(self) -> str:
+        return f"http://127.0.0.1:{self.port}" if self.state == "connected" else ""
+
+    def probe(self) -> str | None:
+        """None when the Linux Domus answers through the tunnel, else why not."""
         try:
-            _linux["url"] = linux_url(json.loads(LINUX_FILE.read_text(encoding="utf-8"))["url"])
-        except (OSError, ValueError, KeyError, TypeError, HTTPException):
-            _linux["url"] = ""
-    return _linux["url"]
+            with _linux_open(URLRequest(f"http://127.0.0.1:{self.port}/api/setup",
+                                        headers={"User-Agent": "Domus-Windows"}), timeout=4) as r:
+                return None if r.status == 200 else f"HTTP {r.status}"
+        except HTTPError as e:
+            return "the server's Domus refused the tunnel" if e.code == 403 else f"HTTP {e.code}"
+        except (OSError, ValueError):
+            return f"Domus isn't answering on the server (port {LINUX_DOMUS_PORT})"
+
+    def run(self):
+        delay = 1.0
+        while not self.stopped.is_set():
+            ssh = ssh_exe()
+            if not ssh:
+                self.state, self.detail = "offline", "the OpenSSH client isn't installed"
+                return
+            self.port, self.state = free_port(), "connecting"
+            with tempfile.TemporaryFile() as err:
+                try:
+                    self.proc = subprocess.Popen(ssh_argv(ssh, self.target, self.port), stdin=subprocess.DEVNULL,
+                                                 stdout=subprocess.DEVNULL, stderr=err, creationflags=NO_WINDOW)
+                except OSError as e:
+                    self.state, self.detail = "offline", str(e)
+                    return
+                started = time.monotonic()
+                while self.proc.poll() is None and not self.stopped.is_set():
+                    why = self.probe()
+                    if why is None:
+                        self.state, self.detail, delay = "connected", "", 1.0
+                    elif self.state == "connected" or time.monotonic() - started > 15:
+                        self.state, self.detail = "offline", why
+                    self.stopped.wait(5 if self.state == "connected" else 1)
+                if self.proc.poll() is None:
+                    self.proc.terminate()
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        self.proc.wait(5)
+                    if self.stopped.is_set():
+                        return
+                err.seek(0)
+                lines = [x.strip() for x in err.read().decode("utf-8", "replace").splitlines() if x.strip()]
+            if self.stopped.is_set():
+                return
+            if any("Permission denied" in x for x in lines):
+                self.state, self.detail = "key", "SSH key needed"
+                return  # retrying can't help: wait for "Set up key" or a new target
+            self.state = "offline"
+            self.detail = lines[-1][:200] if lines else f"ssh exited ({self.proc.returncode})"
+            self.stopped.wait(delay)
+            delay = min(delay * 2, 60)
+
+    def stop(self):
+        self.stopped.set()
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+
+
+def linux_config() -> dict:
+    """{"ssh": target} or {"url": https address} or {}; read once from linux-server.json."""
+    if "cfg" not in _linux:
+        try:
+            raw = json.loads(LINUX_FILE.read_text(encoding="utf-8"))
+            _linux["cfg"] = {"ssh": ssh_target(raw["ssh"])} if raw.get("ssh") else \
+                {"url": linux_url(raw["url"])} if raw.get("url") else {}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
+            _linux["cfg"] = {}
+    return _linux["cfg"]
+
+
+def linux_tunnel() -> Tunnel | None:
+    target = linux_config().get("ssh")
+    t = _linux.get("tunnel")
+    if t and t.target != target:
+        stop_linux_tunnel()
+        t = None
+    if target and not t and WINDOWS:
+        t = _linux["tunnel"] = Tunnel(target)
+    return t
+
+
+def stop_linux_tunnel():
+    t = _linux.pop("tunnel", None)
+    if t:
+        t.stop()
+
+
+def linux_target() -> str:
+    cfg = linux_config()
+    return cfg.get("ssh") or cfg.get("url") or ""
+
+
+def linux_base() -> str:
+    """Where to send proxied requests now: the tunnel's local end, the stored https address, or "" (off/not up)."""
+    cfg = linux_config()
+    if "ssh" in cfg:
+        t = linux_tunnel()
+        return t.base() if t else ""
+    return cfg.get("url", "")
+
+
+def linux_state() -> dict | None:
+    t = linux_tunnel() if "ssh" in linux_config() else None
+    return {"state": t.state, "detail": t.detail} if t else None
 
 
 def local_app(connection: Request | WebSocket) -> bool:
@@ -3419,21 +3591,79 @@ def local_app(connection: Request | WebSocket) -> bool:
 
 
 class LinuxServer(BaseModel):
-    url: str = Field(max_length=300)
+    server: str = Field(max_length=300)  # user@host[:port] for SSH, or an https:// Domus address
 
 
 @app.post("/api/linux-server")
 def set_linux_server(request: Request, body: LinuxServer):
     if not local_app(request):
         raise HTTPException(403, "Set the Linux server in the Windows app.")
-    url = linux_url(body.url) if body.url.strip() else ""
+    raw = body.server.strip()
+    cfg = {} if not raw else {"url": linux_url(raw)} if re.match(r"https?://", raw, re.I) else {"ssh": ssh_target(raw)}
     try:
         LINUX_FILE.parent.mkdir(parents=True, exist_ok=True)
-        LINUX_FILE.write_text(json.dumps({"url": url}), encoding="utf-8")
+        LINUX_FILE.write_text(json.dumps(cfg), encoding="utf-8")
     except OSError as exc:
         raise HTTPException(500, "Could not save the Linux server.") from exc
-    _linux["url"] = url
-    return {"url": url}
+    stop_linux_tunnel()
+    _linux["cfg"] = cfg
+    return {"server": linux_target(), "linuxState": linux_state()}
+
+
+SSH_PUBKEY = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)) ([A-Za-z0-9+/]+={0,3})(?: .*)?")
+
+
+def key_command(pub: str) -> str:
+    """The remote shell command that appends `pub` (type and base64 only) to ~/.ssh/authorized_keys once."""
+    m = SSH_PUBKEY.fullmatch(pub.strip())
+    if not m:
+        raise HTTPException(500, "The SSH public key looks malformed.")
+    line = f"{m[1]} {m[2]}"
+    return ("umask 077; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && "
+            f"chmod 600 ~/.ssh/authorized_keys && {{ grep -qF '{m[2]}' ~/.ssh/authorized_keys || "
+            f"echo '{line}' >> ~/.ssh/authorized_keys; }} && echo 'Domus: key added.'")
+
+
+@app.post("/api/linux-server/key")
+def setup_linux_key(request: Request):
+    """Create ~/.ssh/id_ed25519 if missing, then one visible console runs ssh to install it; the user types the
+    password there once. The tunnel reconnects when that ssh succeeds."""
+    if not local_app(request):
+        raise HTTPException(403, "Set up the key in the Windows app.")
+    target = linux_config().get("ssh")
+    ssh, keygen = ssh_exe(), ssh_exe("ssh-keygen")
+    if not target:
+        raise HTTPException(400, "Set an SSH Linux server first.")
+    if not ssh or not keygen:
+        raise HTTPException(400, "Install the Windows OpenSSH client (Settings > System > Optional features).")
+    key = HOME / ".ssh" / "id_ed25519"
+    if not key.exists():
+        key.parent.mkdir(exist_ok=True)
+        out = run(keygen, "-q", "-t", "ed25519", "-N", "", "-C", "domus", "-f", str(key), timeout=30)
+        if out.returncode:
+            raise HTTPException(500, out.stderr.strip() or "ssh-keygen failed")
+    try:
+        pub = key.with_name("id_ed25519.pub").read_text(encoding="utf-8")
+    except OSError as exc:
+        raise HTTPException(500, f"Missing {key}.pub") from exc
+    dest, port = ssh_dest(target)
+    argv = [ssh, "-o", "StrictHostKeyChecking=accept-new", "-p", port, "--", dest, key_command(pub)]
+    try:
+        proc = subprocess.Popen(argv, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    except OSError as exc:
+        raise HTTPException(500, str(exc)) from exc
+    t = linux_tunnel()
+    if t:
+        t.state, t.detail = "key", "waiting for the password in the SSH window"
+
+    def done():
+        if proc.wait() == 0:
+            stop_linux_tunnel()  # the next poll starts a fresh tunnel with the new key
+        elif _linux.get("tunnel") is t and t:
+            t.detail = "key setup didn't finish; try again"
+
+    threading.Thread(target=done, daemon=True).start()
+    return {"ok": True}
 
 
 @app.api_route("/api/linux/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE"])
@@ -3442,8 +3672,11 @@ async def linux_proxy(request: Request, rest: str):
         raise HTTPException(403, "Only the Windows app reaches the Linux server.")
     base = linux_base()
     parts = rest.split("/")
-    if not base or any(p in ("", ".", "..") for p in parts) or parts[0] in LINUX_DENY:
+    if not linux_target() or any(p in ("", ".", "..") for p in parts) or parts[0] in LINUX_DENY:
         raise HTTPException(404, "Not available on the Linux server.")
+    if not base:
+        st = linux_state() or {}
+        return JSONResponse({"detail": st.get("detail") or "Connecting over SSH…"}, status_code=502)
     url = f"{base}/api/{quote(rest, safe='/')}" + (f"?{request.url.query}" if request.url.query else "")
     body = await request.body()
     headers = {"User-Agent": "Domus-Windows"}

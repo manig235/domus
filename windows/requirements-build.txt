@@ -6,3 +6,5 @@ python-multipart==0.0.37
 pywinpty==3.1.2
 pyinstaller==6.22.3
 pillow==13.0.0
+pywebview==6.2.1
+pythonnet==3.2.1

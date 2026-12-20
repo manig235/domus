@@ -16,7 +16,7 @@ async function open(browser, viewport, opts = {}) {
   const errors = [], seen = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(5000);
-  const st = {linux:opts.linux ?? "https://srv.tailnet.example", offline:false};
+  const st = {linux:opts.linux ?? "me@srv.tailnet.example", state:{state:"connected", detail:""}, offline:false};
   await page.route("**/*", (route) => {
     const req = route.request(), url = new URL(req.url());
     if (url.hostname !== "domus.test") return route.abort();
@@ -25,14 +25,19 @@ async function open(browser, viewport, opts = {}) {
     }
     seen.push(`${req.method()} ${url.pathname}${url.search}`);
     const p = url.pathname;
-    if (p.startsWith("/api/linux/") && st.offline) return route.fulfill({status:502, json:{detail:"Linux server unreachable."}});
-    if (p === "/api/sessions") return route.fulfill({json:{sessions:local, windowsLocal:true, projectNames:{}, home:"C:\\Users\\me", linuxServer:st.linux}});
+    if (p.startsWith("/api/linux/") && st.offline) return route.fulfill({status:502, json:{detail:st.state?.detail || "Linux server unreachable."}});
+    if (p === "/api/sessions") return route.fulfill({json:{sessions:local, windowsLocal:true, projectNames:{}, home:"C:\\Users\\me", linuxServer:st.linux, linuxState:st.linux ? st.state : null}});
     if (p === "/api/linux/sessions" && req.method() === "POST") return route.fulfill({json:{name:req.postDataJSON().name}});
-    if (p === "/api/linux/sessions" && req.method() === "GET") return route.fulfill({json:{sessions:remote, projectNames:{"~/mobile-cc":"Domus"}}});
+    if (p === "/api/linux/sessions" && req.method() === "GET") return route.fulfill({json:{sessions:remote, projectNames:{"~/mobile-cc":"Domus"}, shareHost:"100.64.0.7"}});
     if (p === "/api/history") return route.fulfill({json:{folders:[past("C:\\Users\\me\\Research", "11111111-1111-4111-8111-111111111111", "Lecture outline")]}});
     if (p === "/api/linux/history") return route.fulfill({json:{folders:[past("~/mobile-cc", "22222222-2222-4222-8222-222222222222", "Proxy design"),
       past("~/papers", "33333333-3333-4333-8333-333333333333", "Read the survey"), {cwd:"Windows PC", mtime:now, total:1, items:[]}]}});
-    if (p === "/api/linux-server") { st.linux = req.postDataJSON().url; return route.fulfill({json:{url:st.linux}}); }
+    if (p === "/api/linux-server/key") { st.state = {state:"key", detail:"waiting for the password in the SSH window"}; return route.fulfill({json:{ok:true}}); }
+    if (p === "/api/linux-server") {
+      st.linux = req.postDataJSON().server;
+      st.state = st.linux ? {state:"connecting", detail:""} : null;
+      return route.fulfill({json:{server:st.linux, linuxState:st.state}});
+    }
     if (p.endsWith("/chat")) return route.fulfill({json:{messages:[{kind:"user", text:"hello from Windows", ts:"1"}, {kind:"assistant", text:"Hi, this is the Linux session.", ts:"2"}], version:"v1", transcript:true, status:null}});
     if (p === "/api/linux/browse") return route.fulfill({json:{path:url.searchParams.get("path") || "~", dirs:["mobile-cc", "papers"]}});
     if (p === "/api/linux/profiles") return route.fulfill({json:{profiles:[], claude:[{number:1, label:"main", plan:"Max", fiveHour:20}]}});
@@ -63,9 +68,10 @@ async function open(browser, viewport, opts = {}) {
     assert.deepEqual(await page.$$eval(`${side} .pc[data-pc="linux"] .dg-path`, (x) => x.map((e) => e.textContent)), ["Domus", "~/papers"]);
     assert.equal(await page.getAttribute(`${side} .pc[data-pc="linux"] .dg-project`, "title"), "Open in File Explorer · ~/mobile-cc");
     assert.equal(await page.locator(`${side} .ds`).count(), 2, "the Linux server's Windows-PC session is left out");
-    assert.equal(await page.textContent("#desk-linux-val"), "srv");
+    assert.equal(await page.textContent("#desk-linux-val"), "Connected");
     assert.equal(await page.isVisible("#desk-share"), true);
-    assert.equal(await page.textContent("#desk-share-val"), "srv.tailnet.example");
+    assert.equal(await page.textContent("#desk-share-val"), "100.64.0.7", "the Linux server's reported Tailscale IPv4");
+    assert.equal(await page.isVisible("#desk-browser"), false, "only in Domus.exe's own window");
     await page.waitForFunction(() => document.querySelector("#desk-usage").textContent.includes("Linux server"));
     if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/linux-sidebar.png"});
     // open the Linux session: chat and terminal go through the proxy
@@ -96,13 +102,54 @@ async function open(browser, viewport, opts = {}) {
     assert.equal(await page.locator(`${side} .pc[data-pc="local"] .dg`).count(), 0);
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("deskPcs"))), {local:false});
     await page.click(`${side} [data-pc-fold="local"]`);
-    // Linux unreachable: a short line, local sessions stay
+    // Linux unreachable: a short line with ssh's reason, local sessions stay
     st.offline = true;
+    st.state = {state:"offline", detail:"ssh: connect to host srv port 22: Connection timed out"};
     await page.evaluate(() => loadSessions());
     await page.waitForSelector(`${side} .pc[data-pc="linux"] .pc-off[role="status"]`);
-    assert.match(await page.textContent(`${side} .pc-off[role="status"]`), /Offline · Linux server unreachable/);
+    assert.match(await page.textContent(`${side} .pc-off[role="status"]`), /Offline · ssh: connect to host srv port 22: Connection timed out/);
+    assert.equal(await page.textContent("#desk-linux-val"), "Offline");
     assert.equal(await page.locator(`${side} .ds[data-name="notes"]`).count(), 1);
-    if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/linux-offline.png"});
+    if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/ssh-offline.png"});
+    // connecting
+    st.state = {state:"connecting", detail:""};
+    await page.evaluate(() => loadSessions());
+    await page.waitForFunction(() => document.querySelector("#desk-linux-val").textContent === "Connecting");
+    assert.match(await page.textContent(`${side} .pc-off[role="status"]`), /Connecting over SSH/);
+    if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/ssh-connecting.png"});
+    // the server refuses the key: "SSH key needed" with Set up key
+    st.state = {state:"key", detail:"SSH key needed"};
+    await page.evaluate(() => loadSessions());
+    await page.waitForSelector(`${side} [data-linux-key]`);
+    assert.equal(await page.textContent("#desk-linux-val"), "SSH key needed");
+    assert.match(await page.textContent(`${side} .pc-key`), /^\s*SSH key needed\s*Set up key\s*$/);
+    if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/ssh-key-needed.png"});
+    const keyPost = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/linux-server/key"));
+    await page.click(`${side} [data-linux-key]`);
+    await keyPost;
+    await page.getByText("Type the server password in the SSH window that opened").waitFor();
+    await page.evaluate(() => loadSessions());
+    await page.waitForFunction(() => document.querySelector("#desk-sessions .pc-key")?.textContent.includes("waiting for the password"));
+    // the key works: connected again
+    st.offline = false;
+    st.state = {state:"connected", detail:""};
+    await page.evaluate(() => loadSessions());
+    await page.waitForFunction(() => !document.querySelector('#desk-sessions .pc-off[role="status"]'));
+    assert.equal(await page.textContent("#desk-linux-val"), "Connected");
+    // setting a server: the ssh destination goes to the local server as typed
+    page.once("dialog", (d) => { assert.match(d.message(), /user@|me@my-server/); d.accept("me@other-box:2222"); });
+    const setPost = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/linux-server"));
+    await page.click("#desk-linux");
+    assert.deepEqual((await setPost).postDataJSON(), {server:"me@other-box:2222"});
+    await page.waitForFunction(() => document.querySelector("#desk-linux-val").textContent === "Connecting");
+    st.state = {state:"connected", detail:""};
+    // the share override still wins, and its prompt shows the automatic value
+    page.once("dialog", (d) => { assert.match(d.message(), /automatic \(100\.64\.0\.7\)/); d.accept("nas"); });
+    await page.click("#desk-share");
+    assert.equal(await page.textContent("#desk-share-val"), "nas");
+    page.once("dialog", (d) => d.accept(""));
+    await page.click("#desk-share");
+    assert.equal(await page.textContent("#desk-share-val"), "100.64.0.7");
     // clearing the server: no PC headers, the sidebar as before
     st.offline = false;
     page.once("dialog", (d) => d.accept(""));

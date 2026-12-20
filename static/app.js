@@ -357,9 +357,11 @@ setupStart.addEventListener("click", () => {
 /* ------------------------------------------------------------ home */
 async function loadSessions() {
   try {
-    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", home = "" } = await api("/api/sessions");
+    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", linuxState = null, home = "", shareHost: autoShare = "" } = await api("/api/sessions");
     if (local) showWindowsTools();
-    if (lx !== linuxServer) { linuxServer = lx; renderLinuxServer(); renderShareHost(); if (lx) { loadHistory(); loadUsage(); } }
+    state.linuxState = linuxState;
+    state.shareHost = autoShare;
+    if (lx !== linuxServer) { linuxServer = lx; if (lx) { loadHistory(); loadUsage(); } }
     state.home = home;
     let remote = [], names = {};
     if (lx) {
@@ -369,12 +371,15 @@ async function loadSessions() {
         remote = r.sessions.filter((s) => !s.host).map((s) => ({ ...s, name: LX + s.name, pc: "linux" }));
         names = Object.fromEntries(Object.entries(r.projectNames || {}).map(([k, v]) => [LX + k, v]));
         state.linuxOffline = "";
+        state.linuxShare = r.shareHost || "";
       } catch (err) {
         state.linuxOffline = err.message;
         remote = state.sessions.filter((s) => s.pc); // keep panes on Linux sessions while it's unreachable
         names = Object.fromEntries(Object.entries(state.projectNames || {}).filter(([k]) => onLinux(k)));
       }
     }
+    renderLinuxServer();
+    renderShareHost();
     state.projectNames = { ...projectNames, ...names };
     state.sessions = [...sessions, ...remote];
     for (const s of openSessions()) s.showRewrite();
@@ -3579,7 +3584,7 @@ function groupsHTML(shown, pastShown, phone) {
   const pcs = loadJSON("deskPcs", {});
   return [["local", "This PC", groups.filter((g) => !onLinux(g.cwd))], ["linux", "Linux server", groups.filter((g) => onLinux(g.cwd))]].map(([pc, name, list]) => {
     const fold = pcs[pc] ?? true, live = list.reduce((n, g) => n + g.live.length, 0);
-    const off = pc === "linux" && state.linuxOffline ? `<div class="pc-off t-caption1" role="status">Offline · ${esc(state.linuxOffline)}</div>` : "";
+    const off = pc === "linux" ? linuxStatusHTML() : "";
     return `<section class="pc" data-pc="${pc}"><div class="pc-head">
       <button type="button" class="pc-fold" data-pc-fold="${pc}" aria-expanded="${fold}" title="${pc === "linux" ? esc(linuxServer) : "Windows"}">${I.chevronR}<span>${name}</span>${!fold && live ? `<span class="dg-count">${live}</span>` : ""}</button>
       ${pc === "linux" ? `<button type="button" class="icon-btn" data-new="${LX}~" title="New session on the Linux server" aria-label="New session on the Linux server">${I.plus}</button>` : ""}</div>
@@ -3657,22 +3662,48 @@ window.addEventListener("themechange", () => {
   if (readerCapture) renderReader(readerAtBottom());
 });
 $("#desk-theme").addEventListener("click", cycleTheme);
-// Windows share host for \\host\home paths: defaults to this page's host; set it when Windows reaches Samba by another name/IP
-const shareHost = () => localStorage.getItem("shareHost") || (linuxServer && new URL(linuxServer).hostname) || location.hostname;
+// Windows share host for \\host\home paths: a manual override, else the Linux server's own Tailscale IPv4 (it
+// reports shareHost), else the server's name, else this page's host
+const linuxHost = () => !linuxServer ? "" : /^https?:/.test(linuxServer) ? new URL(linuxServer).hostname : linuxServer.replace(/^.*@/, "").replace(/:\d+$/, "");
+const autoShareHost = () => (linuxServer ? state.linuxShare || linuxHost() : state.shareHost) || location.hostname;
+const shareHost = () => localStorage.getItem("shareHost") || autoShareHost();
 function renderShareHost() {
   $("#desk-share-val").textContent = shareHost();
   if (windowsLocal) $("#desk-share").style.display = linuxServer ? "" : "none"; // native: only Linux files need it
 }
-// native Windows app: the Linux Domus listed next to this PC's sessions (stored by the local server)
+// native Windows app: the Linux Domus listed next to this PC's sessions, reached over SSH (the local server keeps the tunnel)
+const LINUX_WORDS = { connected: "Connected", connecting: "Connecting", key: "SSH key needed", offline: "Offline" };
+const linuxWord = () => LINUX_WORDS[state.linuxState?.state] || (state.linuxOffline ? "Offline" : "Connected");
+function linuxStatusHTML() {
+  const st = state.linuxState?.state;
+  if (st === "key") {
+    const why = state.linuxState.detail === "SSH key needed" ? "" : ` · ${esc(state.linuxState.detail)}`;
+    return `<div class="pc-off pc-key t-caption1" role="status">SSH key needed${why}
+      <button type="button" class="btn sm outlined primary" data-linux-key>Set up key</button></div>`;
+  }
+  if (st === "connecting") return `<div class="pc-off t-caption1" role="status">Connecting over SSH…</div>`;
+  if (st === "offline" || state.linuxOffline) return `<div class="pc-off t-caption1" role="status">Offline · ${esc(state.linuxState?.detail || state.linuxOffline)}</div>`;
+  return "";
+}
 function renderLinuxServer() {
   $("#desk-linux").hidden = !windowsLocal;
-  $("#desk-linux-val").textContent = linuxServer ? new URL(linuxServer).hostname.split(".")[0] : "Off";
+  $("#desk-linux-val").textContent = linuxServer ? linuxWord() : "Off";
+  $("#desk-linux").title = linuxServer ? `${linuxServer} · click to change` : "Connect to a Linux server over SSH";
 }
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest?.("[data-linux-key]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await api("/api/linux-server/key", { method: "POST" });
+    toast("Type the server password in the SSH window that opened", "normal", 6000);
+  } catch (err) { toast(err.message, "negative", 5000); b.disabled = false; }
+});
 $("#desk-linux").addEventListener("click", async () => {
-  const v = prompt("Linux Domus address, like https://server.your-tailnet.ts.net. Empty = off.", linuxServer);
+  const v = prompt("Linux server over SSH, like me@my-server or me@100.64.0.1:22 (as in ssh me@…). Empty = off.", linuxServer);
   if (v === null) return;
   try {
-    ({ url: linuxServer } = await api("/api/linux-server", { method: "POST", body: JSON.stringify({ url: v.trim() }) }));
+    ({ server: linuxServer, linuxState: state.linuxState } = await api("/api/linux-server", { method: "POST", body: JSON.stringify({ server: v.trim() }) }));
   } catch (err) { toast(err.message, "negative", 4000); return; }
   state.linuxOffline = "";
   renderLinuxServer();
@@ -3686,7 +3717,7 @@ $("#desk-linux").addEventListener("click", async () => {
   loadUsage();
 });
 $("#desk-share").addEventListener("click", () => {
-  const v = prompt("Server name or IP you use in File Explorer (\\\\<this>\\home). Empty = this page's host.", shareHost());
+  const v = prompt(`Server name or IP you use in File Explorer (\\\\<this>\\home). Empty = automatic (${autoShareHost()}).`, shareHost());
   if (v === null) return;
   if (v.trim() && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,251}[A-Za-z0-9]$/.test(v.trim())) { toast("Enter just a hostname or IP", "negative"); return; }
   v.trim() ? localStorage.setItem("shareHost", v.trim()) : localStorage.removeItem("shareHost");
@@ -3694,6 +3725,9 @@ $("#desk-share").addEventListener("click", () => {
 });
 renderShareHost();
 renderTheme();
+// Domus.exe's own window (pywebview): the browser fallback lives here
+window.addEventListener("pywebviewready", () => { $("#desk-browser").hidden = !window.pywebview?.api?.browser; });
+$("#desk-browser").addEventListener("click", () => window.pywebview?.api?.browser());
 
 $("#desk-notify").addEventListener("click", async () => {
   if (localStorage.getItem("winNotify") === "1") { localStorage.setItem("winNotify", "0"); renderNotifySwitch(); return; }

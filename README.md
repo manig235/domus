@@ -17,28 +17,41 @@ or [get the portable ZIP and checksums](https://github.com/manig235/domus/releas
 The preview is unsigned. Windows may show a publisher warning.
 
 1. Run the installer for your Windows account, or extract the entire portable ZIP and open `Domus.exe`.
-2. Domus opens a local workspace in your browser. Keep the small Domus launcher window open.
+2. Domus opens in its own window (Microsoft Edge WebView2, built into Windows 10 and 11). Closing it quits Domus.
 3. Choose **New PowerShell session** to try a shell, or **New session** to select an agent.
    Select **Choose folder…**, pick a local project directory, then select **Create**.
 4. For AI sessions, install and sign in to Claude Code, Codex or Antigravity CLI separately.
    Restart Domus after installing a CLI. Each provider handles its own network requests.
 
 Python and the terminal runtime are bundled. You can use the app without Conda, WSL, SSH, Tailscale
-or another computer. Live sessions survive closing a browser tab and end when you quit the launcher.
-The private browser link grants access to your terminal. Keep it private.
+or another computer. Live sessions end when you quit Domus, which asks first while any are running.
+Links to other sites open in your default browser, and a popped-out pane opens a second Domus window.
+**Open in browser** in the sidebar opens the same workspace in your browser instead. That private link
+grants access to your terminal. Keep it private.
 
 Domus checks GitHub Releases at startup and every 6 hours. When a newer Windows release exists, it shows
 **Download** for the new installer and **Later** to skip that version. The check sends no personal data.
 
 ### Connect the Windows app to a Linux Domus
 
-If Domus also runs on a Linux server in your tailnet (published with `tailscale serve`), select **Linux server**
-in the sidebar and enter its address, for example `https://server.your-tailnet.ts.net`. The sidebar then shows
-**This PC** and **Linux server**, each with its folders, live sessions and past conversations. Linux sessions
-open in Chat and Terminal next to local ones, and **New session** under Linux browses the server's folders.
-The Windows app makes these requests itself, so the PC must be signed in to Tailscale as the server's owner.
-Set **Windows share** to the name or IP you use in File Explorer (`\\<server>\home`) to open Linux files and
-folders. Clear the address to turn the group off.
+If Domus also runs on a Linux server you can reach with SSH, select **Linux server** in the sidebar and
+enter the same destination you would give `ssh`: `user@host`, optionally with a port (`user@host:2222`).
+A host alias from `~/.ssh/config` also works. Domus runs Windows' built-in OpenSSH client in the background
+and forwards a local port to the server's Domus (port 8420 on its loopback), like VS Code Remote-SSH.
+Nothing needs configuring on the server. The sidebar then shows **This PC** and **Linux server**, each with
+its folders, live sessions and past conversations. Linux sessions open in Chat and Terminal next to local
+ones, and **New session** under Linux browses the server's folders. The row shows **Connected**,
+**Connecting**, **SSH key needed** or **Offline** with ssh's reason. The connection restarts by itself.
+
+The first time, the server usually asks for a key. Select **Set up key**: Domus creates
+`%USERPROFILE%\.ssh\id_ed25519` if it is missing and opens one SSH window. Type your server password there
+once to add the key to `~/.ssh/authorized_keys`. Domus then reconnects. If the OpenSSH client is missing,
+add it under Settings > System > Optional features.
+
+Linux files and folders open over the server's Samba share as `\\<server>\home`. The server reports its own
+Tailscale IPv4 for this, and **Windows share** shows the address in use. Set **Windows share** only to
+override it. Clear the server to turn the group off. An `https://` Domus address from version 0.2.0-beta.5
+still works, but it needs the PC to be signed in to Tailscale as the server's owner.
 
 Use Terminal to answer permission questions and switch models in a running session.
 Reader and Language Coach are unavailable in this Windows preview.

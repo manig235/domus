@@ -891,6 +891,7 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 .pc > .dg { padding-left: 10px; }
 .pc-off { padding: 4px 8px 8px 28px; color: var(--fg-tertiary); }
 .pc-off[role="status"] { color: var(--fg-cautionary, var(--fg-tertiary)); }
+.pc-key [data-linux-key] { display: flex; margin-top: 8px; }
 .du-pc { color: var(--fg-tertiary); padding-top: 2px; }
 #sessions .pc-fold { height: 44px; font-size: 15px; }
 #sessions .pc-head .icon-btn { width: 40px; height: 40px; }

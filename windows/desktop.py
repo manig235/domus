@@ -5,17 +5,14 @@ import http.client
 import json
 import logging
 import os
-import concurrent.futures
 import socket
 import re
 import sys
 import tempfile
 import threading
 import time
-import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
 
 import uvicorn
 from websockets.asyncio.client import connect
@@ -49,54 +46,95 @@ def serve():
     raise RuntimeError("Domus could not start its local server.")
 
 
-def desktop(test=False):
-    root = tk.Tk()
-    root.withdraw()
-    root.title("Domus")
-    root.resizable(False, False)
+# Runs in every Domus window: links leaving the app open in the system browser, and window.open (popped-out
+# panes, "View in browser" for files) opens another Domus window, which shares this one's sign-in.
+SHIM = """(() => {
+  if (window.domusShim) return;
+  window.domusShim = true;
+  const route = (href) => {
+    const url = new URL(href, location.href);
+    if (url.origin === location.origin) window.pywebview.api.popup(url.href);
+    else if (/^https?:$/.test(url.protocol)) window.pywebview.api.external(url.href);
+  };
+  window.open = (href) => { if (href) route(String(href)); return { closed: false, focus() {}, close() {} }; };
+  window.addEventListener("click", (e) => {
+    const a = !e.defaultPrevented && e.target.closest && e.target.closest("a[href]");
+    if (!a || a.hasAttribute("download")) return;
+    if (a.target === "_blank" || new URL(a.href, location.href).origin !== location.origin) {
+      e.preventDefault();
+      route(a.href);
+    }
+  });
+})();"""
+
+
+def message(text, title="Domus", flags=0x10):  # MB_ICONERROR; works without a GUI toolkit, from any thread
+    return ctypes.windll.user32.MessageBoxW(None, text, title, flags | 0x10000)  # MB_SETFOREGROUND
+
+
+def desktop():
+    import webview
+
+    access, port, app, thread = serve()
+
+    class Api:
+        def popup(self, url):
+            if url.startswith(access.origin + "/"):
+                open_window(url, 1100, 800)
+
+        def external(self, url):
+            if url.startswith(("https://", "http://")):
+                webbrowser.open(url)
+
+        def browser(self):
+            webbrowser.open(access.url)
+
+    api = Api()
+
+    def open_window(url, width, height):
+        w = webview.create_window("Domus", url, js_api=api, width=width, height=height, min_size=(480, 360),
+                                  background_color="#FFFFFF", text_select=True)
+        w.events.loaded += lambda: w.evaluate_js(SHIM)
+        return w
+
+    main = open_window(access.url, 1360, 880)
 
     def pick():
-        return filedialog.askdirectory(parent=root, title="Open a project in Domus", mustexist=True) or ""
+        got = main.create_file_dialog(webview.FileDialog.FOLDER)
+        return got[0] if got else ""
 
     server.app.state.pick_folder = pick
-    access, port, app, thread = serve()
-    panel = ttk.Frame(root, padding=24)
-    panel.pack()
-    ttk.Label(panel, text="Domus", font=("Segoe UI", 20, "bold")).pack(anchor="w")
-    ttk.Label(panel, text="Running on this PC. Keep this window open to keep sessions alive.").pack(pady=12)
-    ttk.Button(panel, text="Open Domus in browser", command=lambda: webbrowser.open(access.url)).pack(fill="x")
 
-    def quit_app():
-        if server.native.sessions() and not messagebox.askyesno("Quit Domus?", "End all local sessions and quit?"):
-            return
-        root.withdraw()
+    def closing():
+        # Quitting ends this PC's sessions; MB_YESNO | MB_ICONQUESTION, IDYES = 6
+        if server.native.sessions() and message("End all local sessions and quit Domus?", "Quit Domus?", 0x24) != 6:
+            return False
+        for w in list(webview.windows):
+            if w is not main:
+                w.destroy()
+        return True
+
+    main.events.closing += closing
+    webview.settings["ALLOW_DOWNLOADS"] = True  # file "download" links ask where to save, as in a browser
+    data = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Domus" / "WebView2"
+    try:
+        webview.start(private_mode=False, storage_path=str(data))  # keeps the page's settings (localStorage)
+    finally:
         app.should_exit = True
         thread.join(8)
-        root.destroy()
 
-    root.protocol("WM_DELETE_WINDOW", quit_app)
-    root.deiconify()
-    if test:
-        # Drive the same GUI and server, substituting only the interactive dialogs.
-        server.app.state.pick_folder = lambda: str(root.tk.call("pwd"))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(asyncio.run, check(access, port))
 
-            def poll():
-                if result.done():
-                    root.quit()
-                else:
-                    root.after(100, poll)
+def self_test():
+    """Headless (CI): the frozen server, its checks and the bundled pywebview, with no window."""
+    import webview.platforms.winforms  # noqa: F401  fails here if pythonnet or WebView2Loader weren't bundled
 
-            root.after(100, poll)
-            root.mainloop()
-            app.should_exit = True
-            thread.join(8)
-            root.destroy()
-            result.result()
-    else:
-        root.after(150, lambda: webbrowser.open(access.url))
-        root.mainloop()
+    access, port, app, thread = serve()
+    server.app.state.pick_folder = os.getcwd
+    try:
+        asyncio.run(check(access, port))
+    finally:
+        app.should_exit = True
+        thread.join(8)
 
 
 async def check(access, port):
@@ -167,7 +205,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         try:
             logging.basicConfig(filename="domus-test-error.txt", level=logging.ERROR)
-            desktop(test=True)
+            self_test()
         except Exception:
             logging.exception("Installed app self-test failed")
             raise SystemExit(1)
@@ -175,5 +213,5 @@ if __name__ == "__main__":
         try:
             desktop()
         except Exception as exc:
-            messagebox.showerror("Domus", str(exc))
+            message(str(exc))
             raise SystemExit(1)
