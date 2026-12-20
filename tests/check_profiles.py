@@ -29,6 +29,21 @@ class Profiles(unittest.TestCase):
     def create(self, agent, label):
         return server.api_profile_create(server.NewProfile(agent=agent, label=label))
 
+    def test_fresh_workspace(self):
+        with patch.object(server, "HOME", self.root), patch.object(server, "WINDOWS", False):
+            body = server.NewSession(name="demo", account="shell", auto_folder=True)
+            server.api_create(body)
+            first = self.root / "Domus" / "demo"
+            self.assertIn(str(first), self.tmux.call_args.args)
+            (first / "keep").write_text("original")
+            server.api_create(body)
+            second = first.with_name("demo-2")
+            self.assertIn(str(second), self.tmux.call_args.args)
+            self.assertEqual(list(second.iterdir()), [])
+            self.assertEqual((first / "keep").read_text(), "original")
+            with self.assertRaises(server.HTTPException):
+                server.api_create(server.NewSession(name="../escape", account="shell", auto_folder=True))
+
     def test_crud_retains_credentials_and_resolves_metadata(self):
         self.assertEqual(server.api_profiles(), {"profiles": [self.codex, self.gemini], "claude": self.claude})
         self.assertEqual(self.codex["label"], "Codex work")

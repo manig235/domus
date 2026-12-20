@@ -128,8 +128,8 @@ from agy's `cache/last_conversations.json`; past ones from `conversation_summari
 
 | Action | How |
 |---|---|
-| New session | "New session": pick a folder, a name, an agent (Claude, Codex, Gemini or a plain shell), then Model and Effort chips ("Default" = no flag) |
-| Pick a folder | In "New session", browse folders under ~ below the folder field: tap to enter, the path bar to go up, ".hidden" shows dot folders, "+ New folder" makes one; the folder you are in is where the session starts |
+| New session | Choose an agent or shell and press **Create**. Domus suggests a session name and creates a fresh folder under `~/Domus` on the session host. Edit the name if you like. Existing folders are preserved by adding a number to the new folder name. |
+| Pick a folder | Select **Existing folder** to browse or enter a project path. Starting from a project's own New session button uses that folder automatically. |
 | Type | Use the composer at the bottom (Korean IME works). ↑ sends the text and presses Enter. **Hold ↑** to insert without Enter. An empty ↑ is just Enter |
 | Special keys | Key bar: Esc, ⇧Tab (mode switch), arrows, ⏎, Tab, ^C, 1/2/3 (permission prompts), /, ^O, ^R |
 | Scroll back | Swipe down on the terminal (tmux copy mode). Tap the pill, or type anything, to return |

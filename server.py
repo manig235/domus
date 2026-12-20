@@ -696,8 +696,25 @@ def agent_command(account: str, exe: str, model: str = "", resume: str = "", eff
     return cmd + (f" --{extra}" if extra else "")  # cswap hands everything after -- to claude
 
 
+def fresh_workspace(name: str) -> Path:
+    root = HOME / "Domus"
+    try:
+        root.mkdir(exist_ok=True)
+        for i in range(1, 1001):
+            folder = root / (name if i == 1 else f"{name}-{i}")
+            try:
+                folder.mkdir(mode=0o700)
+                return folder
+            except FileExistsError:
+                continue
+    except OSError as exc:
+        raise HTTPException(400, f"Cannot create a workspace in {root}: {exc.strerror}") from exc
+    raise HTTPException(409, "Choose another session name for a fresh workspace.")
+
+
 class NewSession(BaseModel):
     name: str
+    auto_folder: bool = False
     dir: str = "~"
     account: str = "auto"  # "auto" | "<slot number>" | "codex" | "gemini" | "shell"
     resume: str = ""       # id of a past conversation (see /api/history) to continue
@@ -708,7 +725,7 @@ class NewSession(BaseModel):
 
 @app.post("/api/sessions")
 def api_create(body: NewSession):
-    if not NAME_RE.match(body.name):
+    if not NAME_RE.fullmatch(body.name):
         raise HTTPException(400, "Use letters, numbers, - or _ (max 40).")
     if session_exists(body.name):
         raise HTTPException(409, f"A session named {body.name} already exists.")
@@ -723,11 +740,13 @@ def api_create(body: NewSession):
         body.dir = past["cwd"]
         body.account = past["agent"] if past["agent"] != "claude" else body.account if body.account.isdigit() else "auto"
         profile_id = past.get("profile", "")
-    folder = Path(body.dir.strip() or "~").expanduser()
-    if not folder.is_absolute():
-        folder = HOME / folder
-    if not folder.is_dir():
-        raise HTTPException(400, f"Folder not found: {body.dir}")
+    auto_folder = body.auto_folder and not body.resume
+    if not auto_folder:
+        folder = Path(body.dir.strip() or "~").expanduser()
+        if not folder.is_absolute():
+            folder = HOME / folder
+        if not folder.is_dir():
+            raise HTTPException(400, f"Folder not found: {body.dir}")
 
     agent = body.account if body.account in ("shell", "codex", "gemini") else "claude"
     if profile_id and require_profile(profile_id, include_hidden=past is not None)["agent"] != agent:
@@ -741,6 +760,8 @@ def api_create(body: NewSession):
         else:
             flags = agent_command(body.account, "agent", model, body.resume, effort, native=True)
             argv = [agent_executable(agent), *shlex.split(flags)[1:]]
+        if auto_folder:
+            folder = fresh_workspace(body.name)
         result = native.start(body.name, folder, argv, agent, model, effort,
                               require_profile(profile_id, include_hidden=True) if profile_id else None,
                               profile_home(profile_id) if profile_id else None)
@@ -768,6 +789,8 @@ def api_create(body: NewSession):
         options += [";", "set-option", "-t", target, "@model", model]
     if effort:
         options += [";", "set-option", "-t", target, "@effort", effort]
+    if auto_folder:
+        folder = fresh_workspace(body.name)
     tmux("new-session", "-d", "-s", body.name, "-c", str(folder), "-x", "120", "-y", "40", command, *options)
     # a reused name must not inherit an old transcript; a resumed one shows its own at once
     remember_transcript(body.name, past["file"] if past else "")

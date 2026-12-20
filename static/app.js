@@ -605,7 +605,8 @@ function validateNew() {
   } else {
     msg.textContent = "Letters, numbers, - and _ only.";
   }
-  $("#btn-create").disabled = !ok || !form.dir.value.trim();
+  $("#workspace-preview").textContent = form.autoFolder && ok ? `Creates ~/Domus/${name} (numbered if taken)` : "";
+  $("#btn-create").disabled = !ok || (!form.autoFolder && !form.dir.value.trim());
   return ok;
 }
 
@@ -678,6 +679,26 @@ function setDir(dir) {
   validateNew();
 }
 
+function workspaceMode(auto) {
+  form.autoFolder = auto;
+  clearTimeout(browse.typing);
+  browse.seq++;
+  $("#auto-folder").setAttribute("aria-pressed", String(auto));
+  $("#existing-folder").setAttribute("aria-pressed", String(!auto));
+  $("#folder-picker").hidden = auto;
+  $("#workspace-preview").hidden = !auto;
+  if (auto && !form.nameTouched) {
+    const now = new Date();
+    const stamp = [now.getMonth()+1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
+      .map(n => String(n).padStart(2, "0")).join("");
+    form.name.value = uniqueName(`session-${stamp.slice(0,4)}-${stamp.slice(4)}`);
+  }
+  if (!auto) loadBrowse(form.dir.value);
+  validateNew();
+}
+$("#auto-folder").onclick = () => workspaceMode(true);
+$("#existing-folder").onclick = () => workspaceMode(false);
+
 async function openNewSession(dir, account = "auto") {
   form.nameTouched = false;
   form.account = account;
@@ -690,7 +711,7 @@ async function openNewSession(dir, account = "auto") {
   browse.hidden = false;
   $("#browse-hidden").setAttribute("aria-pressed", "false");
   $("#browse-mk").hidden = true;
-  loadBrowse(form.dir.value);
+  workspaceMode(typeof dir !== "string");
   openSheet($("#sheet-new"));
 }
 
@@ -770,7 +791,7 @@ async function createSession() {
   try {
     const { name } = await api("/api/sessions", {
       method: "POST",
-      body: JSON.stringify({ name: form.name.value.trim(), dir: form.dir.value.trim(), account: form.account, profile: form.profile, model: form.model, effort: form.effort }),
+      body: JSON.stringify({ name: form.name.value.trim(), auto_folder: form.autoFolder, dir: form.dir.value.trim(), account: form.account, profile: form.profile, model: form.model, effort: form.effort }),
     });
     closeSheet();
     await loadSessions();

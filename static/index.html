@@ -162,6 +162,14 @@
   <div class="sheet-head"><div class="t-heading2" id="new-title">New session</div></div>
   <form class="sheet-body" id="form-new" autocomplete="off">
     <div class="form-control">
+      <label>Workspace</label>
+      <div class="chips" role="group" aria-label="Workspace">
+        <button type="button" class="chip" id="auto-folder">New folder automatically</button>
+        <button type="button" class="chip" id="existing-folder">Existing folder</button>
+      </div>
+      <div class="message" id="workspace-preview"></div>
+    </div>
+    <div class="form-control" id="folder-picker" hidden>
       <label for="new-dir">Folder</label>
       <div class="text-field"><input id="new-dir" value="~" spellcheck="false" autocapitalize="off" inputmode="url"></div>
       <div class="browse">
