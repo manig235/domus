@@ -200,7 +200,7 @@ async def guard(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    if not request.url.path.startswith("/vendor/fonts/"):
+    if not request.url.path.startswith("/vendor/fonts/") and request.url.path != "/api/chat-file":
         response.headers["Cache-Control"] = "no-cache"
     return response
 
@@ -341,6 +341,11 @@ def api_sessions():
     every = list_sessions()
     sessions = [s for s in every if not hidden_dir(s["path"])]
     for s in sessions:
+        if s.get("agent") == "gemini":
+            profile = s.get("profile")
+            directory = profile_transcript_dir("gemini", profile) if profile else AGY_DIR
+            settings = _load_json(directory / "settings.json") if directory else {}
+            s["immediate"] = isinstance(settings, dict) and settings.get("queuedMessages") == "send-immediately"
         s["path"] = tilde(s["path"])
         st = _status.get(s["name"])
         if st and st["state"] == "running" and time.time() - max(st["ts"], s["activity"]) > 90:
@@ -1205,6 +1210,28 @@ class ChatCache:
         del self.items[:-CHAT_KEEP]
         self.version += 1
 
+    def attach_previews(self, item: dict, parts: list) -> None:
+        # Retain only bounded raster previews. Never turn transcript URLs into network requests.
+        budget = 6 * 1024 * 1024
+        for part in parts:
+            if not isinstance(part, dict) or part.get("type") != "image":
+                continue
+            source = part.get("source") or {}
+            url = part.get("image_url")
+            if isinstance(source, dict) and source.get("type") == "base64":
+                url = f"data:{source.get('media_type')};base64,{source.get('data')}"
+            if isinstance(url, str) and len(url) <= budget and re.fullmatch(
+                    r"data:image/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/=]+", url):
+                item.setdefault("previews", []).append(url)
+                budget -= len(url)
+        if "previews" in item:
+            for older in reversed(self.items):
+                size = sum(map(len, older.get("previews", [])))
+                if size > budget:
+                    older.pop("previews", None)
+                else:
+                    budget -= size
+
     def add(self, rec: dict) -> None:
         kind = rec.get("type")
         att = rec.get("attachment") if kind == "attachment" else None
@@ -1242,6 +1269,7 @@ class ChatCache:
                     items[0]["images"] = images
                 else:
                     items.insert(0, {"kind": "user", "text": "", "images": images})
+                self.attach_previews(items[0], content)
             for it in items:
                 self.items.append({**it, "ts": ts})
             return
@@ -1336,7 +1364,11 @@ class CodexChat(ChatCache):
             text = codex_user_text("\n".join(c.get("text", "") for c in parts if c.get("type") == "text"))
             images = sum(c.get("type") == "image" for c in parts)
             if text or images:
-                self.items.append({"kind": "user", "text": text, "ts": ts, **({"images": images} if images else {})})
+                message = {"kind": "user", "text": text, "ts": ts}
+                if images:
+                    message["images"] = images
+                    self.attach_previews(message, parts)
+                self.items.append(message)
         elif kind == "AgentMessage":
             text = "\n".join(c.get("text", "") for c in it.get("content") or []
                              if isinstance(c, dict) and c.get("type") == "Text").strip()
@@ -2615,6 +2647,51 @@ def shared_path(rel: str) -> Path:
     if p != SHARED and SHARED not in p.parents:
         raise HTTPException(404, "Not found.")
     return p
+
+
+CHAT_IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif"}
+
+
+@app.get("/api/chat-file")
+def chat_file(path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None):
+    """Only serve regular project documents and uploaded images, never arbitrary file URLs."""
+    if session:
+        pane = find_pane(session) if NAME_RE.fullmatch(session) else None
+        cwd = pane["path"] if pane and not pane.get("host") else ""
+    else:
+        entry = history_entry(agent, sid, profile, "")
+        cwd = entry["cwd"]
+    missing = HTTPException(404, "File unavailable in this workspace.")
+    if not cwd or not path or path.startswith(("//", "\\")) or "\0" in path:
+        raise missing
+    try:
+        root = Path(cwd).expanduser().resolve(strict=True)
+        if root == root.parent or not root.is_dir():
+            raise missing
+        target = Path(path)
+        if WINDOWS and (":" in str(target)[len(target.drive):] or target.is_reserved()):
+            raise missing
+        file = (root / target).resolve(strict=True)
+        image = CHAT_IMAGES.get(file.suffix.lower())
+        if not file.is_relative_to(root):
+            if not image or file.parent != INBOX.resolve():
+                raise missing
+        elif any(part.startswith(".") for part in file.relative_to(root).parts):
+            raise missing
+        if not file.is_file():
+            raise missing
+    except (ValueError, OSError, RuntimeError):
+        raise missing
+    text = file.suffix.lower() in {".sty", ".tex", ".md", ".txt", ".py", ".js", ".ts", ".css", ".json",
+                                   ".csv", ".rst", ".c", ".h", ".cpp", ".rs", ".go", ".log", ".html", ".yaml",
+                                   ".yml", ".toml", ".sh"} or file.name == "Makefile"
+    if not (image or text or file.suffix.lower() == ".pdf"):
+        raise missing
+    return FileResponse(file, media_type=image or ("text/plain" if text else "application/pdf"),
+                        filename=file.name, content_disposition_type="inline",
+                        headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff",
+                                 "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
 
 
 @app.get("/api/files")

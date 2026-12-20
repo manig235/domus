@@ -74,6 +74,29 @@ async function check(browser, mobile) {
   const expected = [paste("hello\n안녕"),"\r",paste(mobile ? "second" : "second /tmp/notes.txt "),"\r"].map(d => ["/ws/first",d]);
   assert.deepEqual(await page.evaluate(() => inputs),expected);
   assert.equal(await page.evaluate(() => localStorage.getItem("draft:first")),null);
+  const steer = page.locator("[data-steer]:visible").first();
+  const answer = page.locator("[data-answer]:visible").first();
+  async function directAnswer(agent) {
+    await page.evaluate(() => socket.screen("Choose a topic?\r\n› 1. Other\r\nEnter to submit answer"));
+    await answer.click();
+    await page.locator(".answer-panel:visible pre").getByText(/Choose a topic/).waitFor();
+    const field = page.getByRole("textbox", {name:"Direct answer"});
+    await field.fill("답변");
+    await field.press("Enter");
+    await page.waitForFunction(n => inputs.length >= n+2, expected.length);
+    expected.push([agent,paste("답변")],[agent,"\r"]);
+    assert.deepEqual(await page.evaluate(() => inputs), expected);
+  }
+  await directAnswer("/ws/first");
+  await compose.fill("codex guidance");
+  await steer.click();
+  await page.waitForTimeout(250);
+  assert.deepEqual(await page.evaluate(() => inputs), expected);
+  await page.evaluate(() => socket.screen("› Ask Codex to do anything"));
+  await page.waitForFunction(n => inputs.length >= n+2, expected.length);
+  expected.push(["/ws/first",paste("codex guidance")],["/ws/first","\r"]);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
+  assert.equal(await page.evaluate(() => localStorage.getItem("draft:first")),null);
   await page.evaluate(() => socket.close());
   await send("keep this draft");
   await page.evaluate(() => desk.on ? assignPane(desk.panes[0],"other","chat") : openSession("other","chat"));
@@ -125,6 +148,36 @@ async function check(browser, mobile) {
   assert.deepEqual(await page.evaluate(() => inputs), expected);
   await toggle.click();
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  await compose.fill("agy guidance");
+  await steer.click();
+  await page.waitForFunction(n => inputs.length >= n+2, expected.length);
+  expected.push(["/ws/other",paste("agy guidance")],["/ws/other","\x1bm"]);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
+  await directAnswer("/ws/other");
+  await page.evaluate(() => socket.screen("Starting…"));
+  await send("waiting guidance");
+  await steer.click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".term-status.show")].some(el => el.textContent.includes("queued to steer")));
+  await page.evaluate(() => socket.screen("> "));
+  await page.waitForFunction(n => inputs.length >= n+2, expected.length);
+  expected.push(["/ws/other",paste("waiting guidance")],["/ws/other","\x1bm"]);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
+  assert.equal(await page.evaluate(() => localStorage.getItem("draft:other")),null);
+  const links = await page.evaluate(() => {
+    const el = document.createElement("div");
+    el.innerHTML = md("[`notes`](file:///project/notes.sty) ![graph](figures/test%20plot.png) https://example.com [bad](javascript:alert) `https://code.test`", {session:"first"});
+    return [[...el.querySelectorAll("a")].map(a => a.getAttribute("href")), el.querySelector("img").getAttribute("src")];
+  });
+  assert.deepEqual(links, [["/api/chat-file?session=first&path=%2Fproject%2Fnotes.sty","/api/chat-file?session=first&path=figures%2Ftest+plot.png","https://example.com"],"/api/chat-file?session=first&path=figures%2Ftest+plot.png"]);
+  await page.evaluate(() => {
+    sessionInfo("other").agent = "claude";
+    socket.screen("❯ ");
+  });
+  await compose.fill("claude guidance");
+  await steer.click();
+  await page.waitForFunction(n => inputs.length >= n+3, expected.length);
+  expected.push(["/ws/other",paste("claude guidance")],["/ws/other","\r"],["/ws/other","\x18\x13"]);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
   assert.deepEqual(errors,[]);
   console.log(mobile ? "mobile passed" : "desktop passed");
   await page.close();

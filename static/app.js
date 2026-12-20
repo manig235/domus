@@ -864,6 +864,7 @@ class Sess {
         }
       };
       field.before(button);
+      this.buildChatActions(field.closest(".composer"));
     }
     this.bindCompose();
     this.bindChat();
@@ -938,6 +939,7 @@ class Sess {
     if (this.ws) { const old = this.ws; this.ws = null; old.close(); }
     this.want = true;
     this.parsed = false;
+    this.closeAnswer();
     this.clearTrust();
     // Chat also needs a parsed screen: the socket opens before the CLI accepts input.
     this.initTerm();
@@ -963,6 +965,7 @@ class Sess {
         this.term.write(new Uint8Array(e.data), () => {
           if (this.ws !== sock) return;
           this.parsed = true;
+          this.updateAnswer();
           if (this.trust || (this.mode === "chat" && agentOf(sessionInfo(name)) === "gemini")) this.updateTrust();
           if (this.prompts.length && !this.promptTimer) this.flushPrompts();
         });
@@ -989,6 +992,7 @@ class Sess {
   }
 
   disconnect() {
+    this.closeAnswer();
     this.clearTrust();
     this.restorePrompts();
     this.want = false;
@@ -1010,7 +1014,7 @@ class Sess {
     c.addEventListener("input", () => { this.grow(); this.saveDraft(); });
     c.addEventListener("keydown", (e) => {
       if (e.isComposing) return;
-      if (e.key === "Enter" && !e.shiftKey && !coarse) { e.preventDefault(); this.sendCompose(true); }
+      if (e.key === "Enter" && !e.shiftKey && !coarse) { e.preventDefault(); this.sendCompose(true, this.mode === "chat" && (e.ctrlKey || e.metaKey)); }
       else if (e.key === "Escape" && this.desktop) {
         e.preventDefault();
         if (c.value || this.uploads.length) c.blur(); else this.sendInput("\x1b");
@@ -1047,11 +1051,93 @@ class Sess {
     else localStorage.removeItem(`draft:${this.name}`);
   }
 
+  buildChatActions(composer) {
+    const bar = this.actions = document.createElement("div");
+    bar.hidden = true;
+    bar.className = "chat-actions";
+    bar.innerHTML = `<div class="answer-panel" hidden>
+      <pre aria-label="Live terminal question"></pre>
+      <div class="answer-keys"></div>
+      <div class="answer-line"><input placeholder="Answer directly · no rewrite" aria-label="Direct answer" autocomplete="off">
+        <button type="button" class="chip">Send answer</button></div>
+      </div><div class="action-buttons">
+      <button type="button" class="chip" data-answer aria-expanded="false">Answer</button>
+      <button type="button" class="chip" data-steer title="Send guidance during the current turn (Ctrl/⌘ + Enter)">Steer</button></div>`;
+    composer.before(bar);
+    this.answer = $(".answer-panel", bar);
+    const input = $("input", bar);
+    $("[data-answer]", bar).onclick = () => {
+      if (!this.answer.hidden) { this.closeAnswer(); this.flushPrompts(); return; }
+      if (this.trust || this.pasting || !this.parsed || this.ws?.readyState !== WebSocket.OPEN)
+        return toast("Wait for a live prompt or finish folder approval first.");
+      this.answer.hidden = false;
+      this.updateAnswer();
+      input.focus();
+    };
+    for (const [label,key] of [["↑","\x1b[A"],["↓","\x1b[B"],["←","\x1b[D"],["→","\x1b[C"],["Tab","\t"],["Space"," "],["Enter","\r"],["Esc","\x1b"]]) {
+      const b = document.createElement("button");
+      b.className = "chip";
+      b.type = "button";
+      b.textContent = label;
+      b.onclick = () => { if (this.canAnswer()) this.sendInput(key); };
+      $(".answer-keys",bar).append(b);
+    }
+    const submit = () => {
+      const sock = this.ws;
+      if (!this.canAnswer() || !input.value.trim() || input.disabled) return;
+      this.sendInput(`\x1b[200~${input.value}\x1b[201~`);
+      input.disabled = true;
+      setTimeout(() => {
+        if (sock !== this.ws || !this.canAnswer()) return;
+        this.sendInput("\r");
+        this.closeAnswer();
+        this.flushPrompts();
+      }, 100);
+    };
+    $(".answer-line button",bar).onclick = submit;
+    input.onkeydown = e => {
+      if (!e.isComposing && e.key === "Enter") { e.preventDefault(); submit(); }
+    };
+    $("[data-steer]",bar).onclick = () => this.sendCompose(true, true);
+  }
+
+  canAnswer() {
+    return !this.answer.hidden && this.mode === "chat" && !this.trust && this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  closeAnswer() {
+    if (!this.answer) return;
+    this.answer.hidden = true;
+    const input = $("input", this.answer);
+    input.value = "";
+    input.disabled = false;
+    $("pre", this.answer).textContent = "";
+    this.updateAnswer();
+  }
+
+  updateAnswer() {
+    if (!this.actions || this.actions.hidden) return;
+    const btn = $("[data-answer]",this.actions);
+    const open = !this.answer.hidden;
+    btn.textContent = open ? "Close answer" : "Answer";
+    btn.setAttribute("aria-expanded", String(open));
+    if (!open || !this.term) return;
+    const buf = this.term.buffer.active, lines = [];
+    for (let i = 0; i < this.term.rows; i++)
+      lines.push(buf.getLine(buf.baseY + i)?.translateToString(true) || "");
+    const pre = $("pre", this.answer);
+    const screen = lines.join("\n").trimEnd();
+    if (pre.textContent !== screen) { pre.textContent = screen; pre.scrollTop = pre.scrollHeight; }
+  }
+
   showRewrite() {
     const button = this.rewriteButton;
     if (!button) return;
     const provider = rewriteProvider();
     button.hidden = this.mode !== "chat" || !this.name || !AGENTS.includes(agentOf(sessionInfo(this.name)));
+    this.actions.hidden = button.hidden;
+    if (button.hidden) this.closeAnswer();
+    else this.updateAnswer();
     button.setAttribute("aria-pressed", String(!!provider));
     button.title = provider ? `Turn off auto-rewrite (${rewriteNames[provider]})` : "Set up AI prompt rewriting";
     button.setAttribute("aria-label", button.title);
@@ -1095,7 +1181,7 @@ class Sess {
   }
 
   promptReady() {
-    if (!this.parsed || this.trust || this.trustAction) return false;
+    if (!this.parsed || this.trust || this.trustAction || this.answer?.hidden === false) return false;
     const term = this.term, buf = term.buffer.active;
     const lines = [];
     for (let i = term.rows - 1; i >= 0 && lines.length < 8; i--) {
@@ -1103,7 +1189,7 @@ class Sess {
       if (line) lines.push(line);
     }
     // Menu cursors share the prompt glyph. Never submit a queued message as a menu choice.
-    const menu = /esc (?:to )?cancel|enter (?:to )?(confirm|select)|trust this folder|^[❯›>]\s*\d+\./i;
+    const menu = /to add notes|to submit answer|navigate questions|esc (?:to )?cancel|enter (?:to )?(confirm|select)|trust this folder|^[❯›>]\s*\d+\./i;
     if (!lines.length || lines.slice(0, 4).some((l) => menu.test(l))) return false;
     if (lines.some((l) => /^[❯›](?:\s|$)/.test(l))) return true;
     const agent = agentOf(sessionInfo(this.name));
@@ -1122,7 +1208,7 @@ class Sess {
       return;
     }
     if (sock?.readyState !== WebSocket.OPEN || !this.promptReady()) {
-      this.setStatus(`${this.prompts.length} queued · ${coarse ? "tap" : "click"} to edit`);
+      this.setStatus(`${this.prompts.length} queued${item.steer ? " to steer" : ""} · ${coarse ? "tap" : "click"} to edit`);
       return;
     }
     // A redraw may split the selected row and its confirmation footer across frames.
@@ -1135,7 +1221,8 @@ class Sess {
     }
     this.setStatus(null);
     if (item.provider && !item.edited) return this.rewrite(item);
-    const { text, steer, withEnter } = item;
+    const { text, withEnter } = item;
+    const agent = agentOf(sessionInfo(this.name));
     this.pasting = true;
     this.sendInput(`\x1b[200~${item.edited || text}\x1b[201~`);
     // Keep the paste, Enter and optional steer together even with rapid submissions.
@@ -1145,17 +1232,21 @@ class Sess {
         toast("Connection changed after paste. Check Terminal before resending.", "cautionary");
         return;
       }
-      if (this.trust) {
+      if (this.trust || this.answer?.hidden === false) {
         this.restorePrompts();
         this.setStatus(null);
         return;
       }
-      if (withEnter) this.sendInput("\r");
+      const steer = item.steer;
+      // Codex Enter steers. Antigravity Alt+M uses the alternate delivery mode.
+      const alternate = steer && agent === "gemini" && !sessionInfo(this.name)?.immediate;
+      if (withEnter) this.sendInput(alternate ? "\x1bm" : "\r");
       this.pasting = false;
       this.prompts.shift();
       this.saveDraft();
       this.promptTimer = setTimeout(() => {
-        if (steer && this.ws === sock && sock.readyState === WebSocket.OPEN) this.sendInput("\x18\x13");
+        if (steer && agent === "claude" && !this.trust && this.answer?.hidden !== false &&
+            this.ws === sock && sock.readyState === WebSocket.OPEN) this.sendInput("\x18\x13");
         this.promptTimer = null;
         this.flushPrompts();
       }, steer ? 320 : 100);
@@ -1170,6 +1261,25 @@ class Sess {
   sendCompose(withEnter, steer = false) {
     const c = this.el.compose;
     let text = c.value;
+    if (this.mode === "chat" && this.answer?.hidden === false) {
+      $("input", this.answer).focus();
+      return toast("Use Send answer or close the answer panel first.");
+    }
+    if (this.mode === "chat" && steer) {
+      const agent = agentOf(sessionInfo(this.name));
+      if (!AGENTS.includes(agent) || this.trust) return toast("Finish answering before steering.");
+      if (!text.trim() && !this.uploads.length) {
+        if (this.prompts.length) {
+          this.prompts[0].steer = true;
+          this.flushPrompts();
+          return;
+        }
+        if (agent === "claude" && this.promptReady() && this.ws?.readyState === WebSocket.OPEN)
+          return this.sendInput("\x18\x13");
+        c.focus();
+        return toast("Type guidance, then press Steer.");
+      }
+    }
     if (this.uploads.length) {
       // same text the phone ends up with: each uploaded path typed into the message
       text += (text && !/\s$/.test(text) ? " " : "") + this.uploads.map((u) => u.path + " ").join("");
@@ -1194,7 +1304,7 @@ class Sess {
     else if (withEnter && !(this.mode === "chat" && this.prompts.length)) {
       const sock = this.ws;
       setTimeout(() => { if (sock && this.ws === sock) this.sendInput("\r"); }, text ? 80 : 0);
-      if (steer) setTimeout(() => { if (sock && this.ws === sock) this.sendInput("\x18\x13"); }, 400);
+      if (steer && agentOf(sessionInfo(this.name)) === "claude") setTimeout(() => { if (sock && this.ws === sock) this.sendInput("\x18\x13"); }, 400);
     }
     buzz();
   }
@@ -1289,6 +1399,7 @@ class Sess {
     if (!screen) { this.clearTrust(); return; }
     if (this.trust?.folder === screen.folder) return;
     this.clearTrust();
+    this.closeAnswer();
     this.trust = screen;
     this.el.chat.classList.add("trust-open");
     this.el.foot.innerHTML = `<div class="approval" role="group" aria-label="Gemini folder trust">
@@ -1335,6 +1446,17 @@ class Sess {
   }
 
   bindChat() {
+    this.el.list.addEventListener("click", e => {
+      const button = e.target.closest("[data-preview]");
+      if (!button) return;
+      const img = new Image();
+      img.className = "chat-image";
+      img.referrerPolicy = "no-referrer";
+      img.alt = "Image preview";
+      img.src = button.dataset.preview;
+      button.previousElementSibling.append(img);
+      button.remove();
+    });
     this.el.foot.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b) return;
@@ -1391,6 +1513,9 @@ class Sess {
   }
 
   renderChat(messages) {
+    const scope = this.past ? (this.past.host || this.past.sub ? null :
+      {agent:this.past.agent, sid:this.past.id, profile:this.past.profile || ""}) :
+      this.name && !sessionInfo(this.name)?.host ? {session:this.name} : null;
     const html = [];
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
@@ -1403,11 +1528,12 @@ class Sess {
         const last = group[group.length - 1];
         html.push(`<details class="tools" data-key="${esc(key)}"${this.openGroups.has(key) ? " open" : ""}><summary>${group.length} tool calls${errs ? ` · ${errs} failed` : ""} · <b>${esc(last.name)}</b> ${esc(last.text)}</summary>${group.map(toolRow).join("")}</details>`);
       } else if (m.kind === "user") {
+        const previews = (m.previews || []).map(src => `<img class="chat-image" loading="lazy" src="${esc(src)}" alt="Attached image">`).join("");
         const img = m.images ? `<span class="img">📷 ${m.images > 1 ? `${m.images} images` : "image"}</span>${m.text ? "\n" : ""}` : "";
-        html.push(`<div class="bubble me">${img}${esc(m.text)}</div>`);
+        html.push(`<div class="bubble me">${img}${previews}${inline(esc(m.text), scope, false)}</div>`);
         if (m.fb) html.push(fbHTML(m.fb, `fb|${m.ts}|${i}`, this.openGroups));
       } else if (m.kind === "assistant") {
-        html.push(`<div class="bubble ai md">${md(m.text)}</div>`);
+        html.push(`<div class="bubble ai md">${md(m.text, scope)}</div>`);
       } else if (m.kind === "note") {
         html.push(`<div class="note">${esc(m.text)}</div>`);
       }
@@ -2032,6 +2158,7 @@ function setView(view) {
   state.reader = view === "reader";
   M.mode = view;
   M.showRewrite();
+  updateSteer();
   localStorage.setItem("view", view);
   reader.hidden = view !== "reader";
   chat.hidden = view !== "chat";
@@ -2071,17 +2198,50 @@ setInterval(() => {
 /* ------------------------------------------------------------ chat view */
 const chat = $("#chat");
 
-function inline(t) {
-  // t is already HTML-escaped
-  const codes = [];
-  t = t.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-  t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  t = t.replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<em>$2</em>");
-  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
+function chatLink(label, value, scope) {
+  const raw = value.replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"');
+  const web = /^https?:\/\//i.test(raw);
+  let href = raw;
+  if (!web) {
+    if (!scope || /^(?!file:\/\/|[a-z]:[\\/])[a-z][\w+.-]*:/i.test(raw)) return null;
+    try {
+      let path = raw;
+      if (/^file:/i.test(raw)) {
+        const url = new URL(raw);
+        if (url.hostname) return null;
+        path = url.pathname.replace(/^\/([a-z]:\/)/i, "$1");
+      }
+      path = decodeURIComponent(path.replace(/#L\d+.*$/, ""));
+      href = "/api/chat-file?" + new URLSearchParams({...scope, path});
+    } catch { return null; }
+  }
+  const image = /\.(?:png|jpe?g|gif|webp|avif)(?:[?#]|$)/i.test(raw);
+  const preview = image && !web ? `<img class="chat-image" loading="lazy" alt="${label}" src="${esc(href)}">` : "";
+  const load = image && web ? ` <button class="chip" data-preview="${esc(href)}">Load image</button>` : "";
+  return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label || "Image"}${preview}</a>${load}`;
 }
 
-function md(src) {
+function inline(t, scope, format = true) {
+  // Input and labels are already escaped. Keep generated markup out of emphasis parsing.
+  const tokens = [];
+  const save = html => `\u0000${tokens.push(html)-1}\u0000`;
+  t = t.replaceAll("\u0000", "").replace(/`([^`\n]+)`|!?\[([^\]\n]*)\]\(([^)\n]+)\)|(?:https?:\/\/|file:\/\/\/)[^\s<>\u0000)]+|(?:[a-z]:[\\/]|\/)[^\s\u0000()]*?\.(?:png|jpe?g|gif|webp|avif)\b/gi,
+    (all, code, label, url) => {
+      if (code !== undefined) return save(format ? `<code>${code}</code>` : all);
+      if (label) label = label.replace(/^`([^`]+)`$/, "$1");
+      const clean = url || all.replace(/[.,!?;:]+$/, "");
+      const link = chatLink(label ?? clean, clean, scope);
+      return link ? save(link) + (url ? "" : all.slice(clean.length)) : all;
+    });
+  if (format) {
+    t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    t = t.replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?!\w)/g, "$1<em>$2</em>");
+  }
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[+i]);
+}
+
+function md(src, scope) {
+  const rich = text => inline(esc(text), scope);
   const out = [];
   // fences may be indented (code inside a list item): [text, indent, code, text, ...]
   const parts = src.split(/^([ \t]*)```[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/m);
@@ -2096,16 +2256,16 @@ function md(src) {
     const lines = part.split("\n");
     let i = 0;
     const para = [];
-    const flush = () => { if (para.length) { out.push(`<p>${para.map((l) => inline(esc(l))).join("<br>")}</p>`); para.length = 0; } };
+    const flush = () => { if (para.length) { out.push(`<p>${para.map((l) => rich(l)).join("<br>")}</p>`); para.length = 0; } };
     while (i < lines.length) {
       const l = lines[i];
       let m;
       if (!l.trim()) { flush(); i++; continue; }
-      if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flush(); const n = Math.min(4, m[1].length); out.push(`<h${n}>${inline(esc(m[2]))}</h${n}>`); i++; continue; }
+      if ((m = l.match(/^(#{1,6})\s+(.*)$/))) { flush(); const n = Math.min(4, m[1].length); out.push(`<h${n}>${rich(m[2])}</h${n}>`); i++; continue; }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); out.push("<hr>"); i++; continue; }
       if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
         flush();
-        const row = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(esc(c.trim())));
+        const row = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => rich(c.trim()));
         const head = row(l);
         i += 2;
         const body = [];
@@ -2121,7 +2281,7 @@ function md(src) {
         while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
           let item = lines[i++].replace(/^\s*([-*+]|\d+[.)])\s+/, "");
           while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) item += "\n" + lines[i++].trim();
-          items.push(item.split("\n").map((x) => inline(esc(x))).join("<br>"));
+          items.push(item.split("\n").map((x) => rich(x)).join("<br>"));
         }
         out.push(`<${ordered ? `ol${start > 1 ? ` start="${start}"` : ""}` : "ul"}>${items.map((x) => `<li>${x}</li>`).join("")}</${ordered ? "ol" : "ul"}>`);
         continue;
@@ -2130,7 +2290,7 @@ function md(src) {
         flush();
         const q = [];
         while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ""));
-        out.push(`<blockquote>${q.map((x) => inline(esc(x))).join("<br>")}</blockquote>`);
+        out.push(`<blockquote>${q.map((x) => rich(x)).join("<br>")}</blockquote>`);
         continue;
       }
       para.push(l);
@@ -2205,7 +2365,7 @@ function currentStatus() {
   return s && s.command === "claude" && s.status ? s.status.state : null;
 }
 function updateSteer() {
-  const show = !!state.current && currentStatus() === "running" && compose.value.trim().length > 0;
+  const show = M.mode !== "chat" && !!state.current && currentStatus() === "running" && compose.value.trim().length > 0;
   if ($("#steer").hidden === show) { $("#steer").hidden = !show; activate("view-term"); M.fitSoon(); }
 }
 compose.addEventListener("input", updateSteer);

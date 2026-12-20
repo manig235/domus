@@ -39,6 +39,7 @@ codex = write([
 ])
 c = server.CodexChat(codex)
 c.update()
+assert c.items[0]["previews"] == ["data:image/png;base64,AAAA"]
 got = [(i["kind"], i.get("name"), i["text"], i.get("images"), i.get("error")) for i in c.items]
 assert got == [
     ("user", None, "make it blue", 1, None),
@@ -542,3 +543,26 @@ q = server.ChatCache(write([
 q.update()
 assert [(i["kind"], i["text"]) for i in q.items] == [("user", "first"), ("user", "also this")], q.items
 print("check_chat: ok (mid-turn prompts)")
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp) / "project"
+    root.mkdir()
+    (root / "notes.sty").write_text("notes")
+    (root / "plot.png").write_bytes(b"png")
+    (root / ".hidden.md").write_text("private")
+    outside = root.parent / "outside.md"
+    outside.write_text("private")
+    blocked = ["../outside.md", str(outside), ".hidden.md", "missing.md"]
+    if os.name != "nt":
+        (root / "linked.md").symlink_to(outside)
+        blocked.append("linked.md")
+    with patch.object(server, "find_pane", return_value={"path":str(root)}):
+        assert server.chat_file("notes.sty", session="a").media_type == "text/plain"
+        assert server.chat_file(str(root / "plot.png"), session="a").media_type == "image/png"
+        for name in blocked:
+            try:
+                server.chat_file(name, session="a")
+            except server.HTTPException as err:
+                assert err.status_code == 404
+            else:
+                raise AssertionError(name)

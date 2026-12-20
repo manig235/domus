@@ -142,6 +142,24 @@ each folder's "Past conversations". A past conversation opens full-screen, read-
 session and opens it. To reorder folders, hold a folder header for a moment, then drag it up or down. Folder order and
 open/closed state are the same browser settings the desktop layout uses.
 
+**Chat links and images.** Open Markdown links to project documents such as
+`[Notes](file:///path/to/project/notes.sty)` or `[Readme](README.md)`. Raster images such as
+`![Plot](figures/plot.png)` appear inline. Click **Load image** to fetch an external image.
+Local links use the session host's project folder. Hidden paths, files outside the project
+(except uploaded images), and remote helper files are unavailable.
+
+**Steer a running agent.** Type guidance and select **Steer** or press Ctrl/⌘ + Enter.
+While Domus is waiting for the prompt, an empty **Steer** marks the first pending message for steering.
+Once the CLI accepts a message, Domus clears its local queue entry. For Claude Code, empty **Steer**
+also sends Ctrl+X Ctrl+S to deliver queued messages. Codex uses Enter. Antigravity uses Alt+M
+with its default Queue setting and Enter with a local Send Immediately setting. Customized CLI
+shortcuts may differ. Domus does not replay messages already handed to the CLI.
+
+**Direct answers.** Open **Answer** to see the live terminal question in Chat. Use the keys shown
+by the agent to select an option or enter its text field. Type in **Direct answer** and select
+**Send answer** to paste and press Enter. This bypasses rewriting and the normal message queue.
+Check the live prompt first. The keys go straight to the active terminal.
+
 **Choice prompts in Chat.** When a session is waiting on a numbered choice (Claude permission prompt or AskUserQuestion,
 Codex approval), the chat view (phone and desktop) shows each option as a button with its full text. The server reads
 it off the tmux screen on each chat poll (`screen_choices` in server.py, fixtures in `tests/screens/`). A button sends
