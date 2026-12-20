@@ -127,7 +127,10 @@ def desktop():
 
 def self_test():
     """Headless (CI): the frozen server, its checks and the bundled pywebview, with no window."""
-    import webview.platforms.winforms  # noqa: F401  fails here if pythonnet or WebView2Loader weren't bundled
+    import importlib.util
+    # Find, don't import: importing the WinForms backend starts .NET/WinForms, which hung the headless CI runner.
+    for mod in ("webview.platforms.winforms", "clr_loader", "pythonnet"):
+        assert importlib.util.find_spec(mod), f"{mod} was not bundled"
 
     access, port, app, thread = serve()
     server.app.state.pick_folder = os.getcwd
@@ -209,7 +212,9 @@ if __name__ == "__main__":
             self_test()
         except Exception:
             logging.exception("Installed app self-test failed")
-            raise SystemExit(1)
+            logging.shutdown()
+            os._exit(1)
+        os._exit(0)  # a leftover non-daemon thread must not keep the test process (and CI) waiting
     else:
         try:
             desktop()
