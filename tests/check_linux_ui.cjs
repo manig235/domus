@@ -59,8 +59,8 @@ async function open(browser, viewport, opts = {}) {
     const side = "#desk-sessions";
     await page.waitForFunction(() => document.querySelectorAll('#desk-sessions .pc[data-pc="linux"] .dg').length === 2);
     assert.deepEqual(await page.$$eval(`${side} .pc-fold span:first-of-type`, (x) => x.map((e) => e.textContent)), ["This PC", "Linux server"]);
-    assert.deepEqual(await page.$$eval(`${side} .pc[data-pc="local"] .dg-path`, (x) => x.map((e) => e.textContent)), ["~\\Research"]);
-    assert.deepEqual(await page.$$eval(`${side} .pc[data-pc="linux"] .dg-path`, (x) => x.map((e) => e.textContent)), ["Domus", "~/papers"]);
+    assert.deepEqual(await page.$$eval(`${side} .pc[data-pc="local"] .dg-path`, (x) => x.map((e) => e.textContent)), ["Research"]);
+    assert.deepEqual(await page.$$eval(`${side} .pc[data-pc="linux"] .dg-path`, (x) => x.map((e) => e.textContent)), ["Domus", "papers"]);
     assert.equal(await page.getAttribute(`${side} .pc[data-pc="linux"] .dg-project`, "title"), "Open in File Explorer · ~/mobile-cc");
     assert.equal(await page.locator(`${side} .ds`).count(), 2, "the Linux server's Windows-PC session is left out");
     assert.equal(await page.textContent("#desk-linux-val"), "srv");
@@ -110,7 +110,7 @@ async function open(browser, viewport, opts = {}) {
     await page.waitForFunction(() => !document.querySelector("#desk-sessions .pc"));
     assert.equal(await page.textContent("#desk-linux-val"), "Off");
     assert.equal(await page.isVisible("#desk-share"), false);
-    assert.equal(await page.locator(`${side} .dg-path`).first().textContent(), "C:\\Users\\me\\Research");
+    assert.equal(await page.locator(`${side} .dg-path`).first().textContent(), "Research");
     assert.deepEqual(errors, []);
 
     // ---- phone width: the same nesting

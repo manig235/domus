@@ -3517,6 +3517,34 @@ async function openProjectFolder(key) {
   location.href = "domus-folder://open/" + encoded;
 }
 
+function editProjectName(cwd) {
+  // The list may have refreshed while the details sheet was open.
+  const btn = $(`[data-project-name="${CSS.escape(cwd)}"]`, listEl());
+  if (!btn) return;
+  const target = $(".dg-project", btn.closest(".dg-head"));
+  editInline(target, state.projectNames?.[cwd] || "", 100, "Project name (empty restores path)",
+    value => saveProjectName(cwd, value), btn);
+}
+
+function folderDetails(cwd) {
+  const group = deskGroups().find((g) => g.cwd === cwd);
+  if (!group) return;
+  const path = bare(cwd), live = group.live.length, past = group.past?.total || 0;
+  const items = [{icon:I.folder, label:"Copy path", onClick:async () => {
+    try { await navigator.clipboard.writeText(path); toast("Path copied", "positive"); }
+    catch { toast("Could not copy path", "negative"); }
+  }}];
+  if (explorerAvailable(cwd)) items.push({icon:I.open, label:"Open in File Explorer", onClick:() => openProjectFolder(cwd)});
+  items.push({icon:I.edit, label:"Name project", onClick:() => editProjectName(cwd)});
+  menu({
+    title: state.projectNames?.[cwd] || "Folder details",
+    desc: `${live} live session${live === 1 ? "" : "s"} · ${past} past conversation${past === 1 ? "" : "s"}`,
+    bodyHTML: `<div class="folder-detail-path t-label1">${esc(path)}</div>`,
+    items, actions:[{label:"Cancel"}],
+  });
+  $("#menu-body button").focus({preventScroll:true});
+}
+
 // folder accordion: saved open/closed per folder ("deskFolders"); unsaved ones are open when they have live sessions
 const folderOpen = (g) => loadJSON("deskFolders", {})[g.cwd] ?? g.live.length > 0;
 
@@ -3557,24 +3585,29 @@ function groupsHTML(shown, pastShown, phone) {
       <button type="button" class="icon-btn" data-rename-past="${esc(key)}" aria-label="Rename ${esc(e.title || "(untitled)")}" title="Rename">${I.edit}</button></div>`;
   }).join("") +
     (f.items.length < f.total ? `<button type="button" class="dg-more" data-more-past="${esc(f.cwd)}">More (${f.total - f.items.length})</button>` : "");
-  const groupHTML = (g) => {
+  const groupHTML = (g, name) => {
     const open = desk.pastOpen.has(g.cwd), fold = folderOpen(g);
-    const cwd = esc(g.cwd), label = esc(state.projectNames?.[g.cwd] || (linuxServer ? shortPath(g.cwd) : g.cwd));
+    const cwd = esc(g.cwd), path = esc(bare(g.cwd)), label = esc(name);
     const explorer = explorerAvailable(g.cwd);
     return `<div class="dg" data-dir="${cwd}">
-      <div class="dg-head"${drag} title="${phone ? "Hold, then drag" : "Drag"} to reorder folders">
+      <div class="dg-head"${drag} title="${path} · ${phone ? "Hold, then drag" : "Drag"} to reorder folders">
         <button type="button" class="dg-toggle dg-fold" data-fold="${cwd}" aria-label="Toggle ${label}" aria-expanded="${fold}">${I.chevronR}</button>
-        <button type="button" class="dg-project" ${explorer ? "data-explorer" : "data-fold"}="${cwd}" title="${explorer ? "Open in File Explorer · " : ""}${esc(bare(g.cwd))}"><span class="dg-path">${label}</span></button>
+        <button type="button" class="dg-project" ${explorer ? "data-explorer" : "data-fold"}="${cwd}" title="${explorer ? "Open in File Explorer · " : ""}${path}"><span class="dg-path">${label}</span></button>
         ${!fold && g.live.length ? `<span class="dg-count">${g.live.length}</span>` : ""}
-        ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="icon-btn dg-rename" data-project-name="${cwd}" title="Name project" aria-label="Name project ${label}">${I.edit}</button>
-        <button type="button" class="dg-new" data-new="${cwd}" title="New session in ${esc(bare(g.cwd))}" aria-label="New session in ${esc(bare(g.cwd))}">${I.plus}<span>New session</span></button>`}</div>
+        ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="icon-btn dg-details" data-details="${cwd}" title="Folder details" aria-label="Folder details for ${label}" aria-haspopup="dialog">${I.more}</button>
+        <button type="button" class="icon-btn dg-rename" data-project-name="${cwd}" title="Name project" aria-label="Name project ${label}">${I.edit}</button>
+        <button type="button" class="dg-new" data-new="${cwd}" title="New session in ${path}" aria-label="New session in ${path}">${I.plus}</button>`}</div>
       ${!fold ? "" : g.live.map(liveRow).join("") +
         (g.past ? `<button type="button" class="dg-toggle" data-toggle="${esc(g.cwd)}" aria-expanded="${open}">${I.chevronR}<span>Past conversations (${g.past.total})</span></button>${open ? pastRows(g.past) : ""}` : "")}
     </div>`;
   };
   const groups = deskGroups();
+  const renderFolders = (list) => {
+    const labels = folderLabels(list);
+    return list.map((g) => groupHTML(g, labels.get(g.cwd))).join("");
+  };
   const empty = `<div class="empty"><div class="t-headline2">No sessions yet</div><div class="t-body2">Start one with “New session”.</div></div>`;
-  if (!linuxServer) return groups.length ? groups.map(groupHTML).join("") : empty;
+  if (!linuxServer) return renderFolders(groups) || empty;
   // a Linux server is set: each PC is a collapsible section, its folders inside ("deskPcs" keeps the state)
   const pcs = loadJSON("deskPcs", {});
   return [["local", "This PC", groups.filter((g) => !onLinux(g.cwd))], ["linux", "Linux server", groups.filter((g) => onLinux(g.cwd))]].map(([pc, name, list]) => {
@@ -3583,16 +3616,42 @@ function groupsHTML(shown, pastShown, phone) {
     return `<section class="pc" data-pc="${pc}"><div class="pc-head">
       <button type="button" class="pc-fold" data-pc-fold="${pc}" aria-expanded="${fold}" title="${pc === "linux" ? esc(linuxServer) : "Windows"}">${I.chevronR}<span>${name}</span>${!fold && live ? `<span class="dg-count">${live}</span>` : ""}</button>
       ${pc === "linux" ? `<button type="button" class="icon-btn" data-new="${LX}~" title="New session on the Linux server" aria-label="New session on the Linux server">${I.plus}</button>` : ""}</div>
-      ${fold ? off + (list.map(groupHTML).join("") || `<div class="pc-off t-caption1">${pc === "linux" && state.linuxOffline ? "" : "No sessions yet"}</div>`) : off}</section>`;
+      ${fold ? off + (renderFolders(list) || `<div class="pc-off t-caption1">${pc === "linux" && state.linuxOffline ? "" : "No sessions yet"}</div>`) : off}</section>`;
   }).join("");
 }
 
-// a folder label inside its PC section: the path under that PC's home ("~\Research", "~/mobile-cc")
-function shortPath(key) {
-  const cwd = bare(key), home = state.home;
-  if (onLinux(key) || !home || cwd.length < home.length || cwd.slice(0, home.length).toLowerCase() !== home.toLowerCase()) return cwd;
-  const rest = cwd.slice(home.length);
-  return rest === "" ? "~" : /^[\\/]/.test(rest) ? "~" + rest : cwd;
+// Within one PC, grow only the labels that still collide. Project names stay fixed.
+function folderLabels(list) {
+  const labels = new Map(), paths = [];
+  const winPath = (p) => p.replaceAll("/", "\\").replace(/\\+$/, "");
+  const home = winPath(state.home || "").toLowerCase();
+  for (const {cwd} of list) {
+    const path = bare(cwd), name = state.projectNames?.[cwd];
+    const win = windowsLocal && !onLinux(cwd);
+    const sep = win ? "\\" : "/";
+    const full = win ? winPath(path) : path.replace(/\/+$/, "");
+    const atHome = win && home && full.toLowerCase() === home;
+    if (name || atHome || cwd === WIN_GROUP || !full || (win && /^[a-z]:$/i.test(full))) {
+      labels.set(cwd, name || (atHome ? "~" : path));
+    } else {
+      const parts = full.split(sep);
+      labels.set(cwd, parts.pop());
+      paths.push({cwd, parts, sep});
+    }
+  }
+  for (;;) {
+    const counts = new Map();
+    for (const label of labels.values()) counts.set(label, (counts.get(label) || 0) + 1);
+    let changed = false;
+    for (const {cwd, parts, sep} of paths) {
+      const label = labels.get(cwd);
+      if (counts.get(label) > 1 && parts.length) {
+        labels.set(cwd, parts.pop() + sep + label);
+        changed = true;
+      }
+    }
+    if (!changed) return labels;
+  }
 }
 
 /* in-app notifications from the hook events */
@@ -3706,7 +3765,7 @@ $("#desk-notify").addEventListener("click", async () => {
 
 /* sidebar (desktop) and the phone home list */
 function onListClick(e) {
-  const b = e.target.closest("[data-explorer], [data-project-name], [data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past], [data-pc-fold]");
+  const b = e.target.closest("[data-explorer], [data-details], [data-project-name], [data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past], [data-pc-fold]");
   if (b) {
     if (b.dataset.pcFold) {
       const pcs = loadJSON("deskPcs", {});
@@ -3714,12 +3773,8 @@ function onListClick(e) {
       localStorage.setItem("deskPcs", JSON.stringify(pcs));
       renderDesk();
     } else if (b.dataset.explorer) openProjectFolder(b.dataset.explorer);
-    else if (b.dataset.projectName) {
-      const cwd = b.dataset.projectName;
-      const target = $(".dg-project", b.closest(".dg-head"));
-      editInline(target, state.projectNames?.[cwd] || "", 100, "Project name (empty restores path)",
-        value => saveProjectName(cwd, value), b);
-    }
+    else if (b.dataset.details) folderDetails(b.dataset.details);
+    else if (b.dataset.projectName) editProjectName(b.dataset.projectName);
     else if (b.dataset.new) openNewSession(b.dataset.new);
     else if (b.dataset.fold) {
       const saved = loadJSON("deskFolders", {}), g = deskGroups().find((x) => x.cwd === b.dataset.fold);
