@@ -8,7 +8,7 @@ include static/vendor/fonts/d2coding-bold.woff2 static/vendor/fonts/d2coding.wof
 include static/vendor/licenses/D2Coding.txt static/vendor/licenses/addon-fit.txt static/vendor/licenses/xterm.txt
 include tests/check_chat.py tests/check_feedback.py tests/check_packaging.py
 include tests/check_coach_model.py tests/check_coach_flow.py
-include tests/check_profiles.py tests/check_release.py tests/check_windows.py
+include tests/check_profiles.py tests/check_release.py tests/check_windows.py tests/check_linux_proxy.py
 include tests/screens/claude-ask-multi-checked.txt tests/screens/claude-ask-multi-lone.txt
 include tests/screens/claude-ask-multi-onsubmit.txt tests/screens/claude-ask-multi-typing.txt
 include tests/screens/claude-ask-multi.txt tests/screens/claude-ask-review.txt

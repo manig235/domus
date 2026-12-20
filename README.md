@@ -12,8 +12,8 @@ from another device. Local sessions use ConPTY on Windows and tmux on Linux and 
 
 ## Windows desktop preview (x64)
 
-[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.4/Domus-Setup.exe)
-or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.4).
+[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.5/Domus-Setup.exe)
+or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.5).
 The preview is unsigned. Windows may show a publisher warning.
 
 1. Run the installer for your Windows account, or extract the entire portable ZIP and open `Domus.exe`.
@@ -29,6 +29,16 @@ The private browser link grants access to your terminal. Keep it private.
 
 Domus checks GitHub Releases at startup and every 6 hours. When a newer Windows release exists, it shows
 **Download** for the new installer and **Later** to skip that version. The check sends no personal data.
+
+### Connect the Windows app to a Linux Domus
+
+If Domus also runs on a Linux server in your tailnet (published with `tailscale serve`), select **Linux server**
+in the sidebar and enter its address, for example `https://server.your-tailnet.ts.net`. The sidebar then shows
+**This PC** and **Linux server**, each with its folders, live sessions and past conversations. Linux sessions
+open in Chat and Terminal next to local ones, and **New session** under Linux browses the server's folders.
+The Windows app makes these requests itself, so the PC must be signed in to Tailscale as the server's owner.
+Set **Windows share** to the name or IP you use in File Explorer (`\\<server>\home`) to open Linux files and
+folders. Clear the address to turn the group off.
 
 Use Terminal to answer permission questions and switch models in a running session.
 Reader and Language Coach are unavailable in this Windows preview.

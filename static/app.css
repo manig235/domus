@@ -875,3 +875,22 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 #term, .pane-term { touch-action: pan-x pinch-zoom; }
 .terminal-history { position:absolute; inset:0; z-index:3; margin:0; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--term-bg); color:var(--term-text); font:14px/1.4 var(--mono); padding:44px 10px 12px; }
 #menu-title, #menu-desc { overflow-wrap: anywhere; }
+/* native Windows app with a Linux server: each PC is a section, its folders inside */
+.switch-row[hidden] { display: none; }
+.pc + .pc { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-secondary, var(--line-tertiary)); }
+.pc-head { display: flex; align-items: center; gap: 4px; padding: 2px 2px 6px 0; }
+.pc-fold {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 6px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--fg-primary); font-size: 13px; font-weight: 700; letter-spacing: 0.01em; text-align: left;
+}
+.pc-fold svg { width: 16px; height: 16px; flex: none; color: var(--fg-tertiary); transition: transform 0.15s; }
+.pc-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.pc-fold:hover, .pc-head .icon-btn:hover { background: var(--surface-tertiary); }
+.pc-head .icon-btn { width: 28px; height: 30px; color: var(--fg-tertiary); }
+.pc-head .icon-btn svg { width: 16px; height: 16px; }
+.pc > .dg { padding-left: 10px; }
+.pc-off { padding: 4px 8px 8px 28px; color: var(--fg-tertiary); }
+.pc-off[role="status"] { color: var(--fg-cautionary, var(--fg-tertiary)); }
+.du-pc { color: var(--fg-tertiary); padding-top: 2px; }
+#sessions .pc-fold { height: 44px; font-size: 15px; }
+#sessions .pc-head .icon-btn { width: 40px; height: 40px; }

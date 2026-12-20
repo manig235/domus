@@ -54,7 +54,13 @@ const profileBadge = (x) => {
   const label = profileName(x);
   return label ? `<span class="badge neutral profile-badge" title="Account: ${esc(label)}">${esc(label)}</span>` : "";
 };
-const conversationKey = (x) => JSON.stringify([x.agent, x.id, x.profile || "", x.host || ""]);
+const conversationKey = (x) => JSON.stringify([x.agent, x.id, x.profile || "", x.host || "", ...(x.pc ? [x.pc] : [])]);
+// native Windows app: the Linux Domus's sessions and folders carry this prefix in the page; /api/linux proxies to it
+const LX = "linux:";
+const onLinux = (k) => typeof k === "string" && k.startsWith(LX);
+const bare = (k) => (onLinux(k) ? k.slice(LX.length) : k);
+const pcApi = (pc, path) => (pc ? "/api/linux" + path.slice(4) : path);
+let linuxServer = "";
 const conversationScope = (x) => new URLSearchParams({ profile: x.profile || "", host: x.host || "" });
 // "" = the CLI's default (no flag). Keep in step with MODELS in server.py.
 const MODELS = { claude: ["opus", "sonnet", "haiku"], codex: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"], gemini: ["gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen"] };
@@ -99,6 +105,7 @@ const state = {
 };
 
 async function api(path, opts = {}) {
+  path = path.replace(/^\/api\/sessions\/linux%3A/, "/api/linux/sessions/");
   const headers = opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {};
   const res = await fetch(path, { ...opts, headers: { ...headers, ...(opts.headers || {}) } });
   let data = null;
@@ -221,7 +228,7 @@ function menu({ title, desc = "", items = [], actions = [], bodyHTML = "" }) {
 
 /* ------------------------------------------------------------ first-run setup */
 const SETUP_KEY = "setupDismissed";
-const SETUP_SETTINGS = ["desk", "deskFolders", "deskOrder", "sideW", "fontSize", "view", "theme", "winNotify", "englishFb"];
+const SETUP_SETTINGS = ["desk", "deskFolders", "deskPcs", "deskOrder", "sideW", "fontSize", "view", "theme", "winNotify", "englishFb"];
 let windowsLocal = false;
 function showWindowsTools() {
   if (windowsLocal) return;
@@ -234,6 +241,7 @@ function showWindowsTools() {
   $("#setup-agents-title").nextElementSibling.textContent = "Install and sign in to Claude Code, Codex or Antigravity (agy) on this PC. Restart Domus after installing a CLI.";
   setupStart.textContent = "New PowerShell session";
   AGENT_HINT.shell = "Run PowerShell in this folder.";
+  renderLinuxServer();
   checkUpdate();
   setInterval(checkUpdate, 6 * 3600e3);
 }
@@ -349,10 +357,26 @@ setupStart.addEventListener("click", () => {
 /* ------------------------------------------------------------ home */
 async function loadSessions() {
   try {
-    const { sessions, windowsLocal: local, projectNames = {} } = await api("/api/sessions");
-    state.projectNames = projectNames;
+    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", home = "" } = await api("/api/sessions");
     if (local) showWindowsTools();
-    state.sessions = sessions;
+    if (lx !== linuxServer) { linuxServer = lx; renderLinuxServer(); renderShareHost(); if (lx) { loadHistory(); loadUsage(); } }
+    state.home = home;
+    let remote = [], names = {};
+    if (lx) {
+      try {
+        const r = await api("/api/linux/sessions");
+        // the Linux server's `wm` sessions are this PC's own windows
+        remote = r.sessions.filter((s) => !s.host).map((s) => ({ ...s, name: LX + s.name, pc: "linux" }));
+        names = Object.fromEntries(Object.entries(r.projectNames || {}).map(([k, v]) => [LX + k, v]));
+        state.linuxOffline = "";
+      } catch (err) {
+        state.linuxOffline = err.message;
+        remote = state.sessions.filter((s) => s.pc); // keep panes on Linux sessions while it's unreachable
+        names = Object.fromEntries(Object.entries(state.projectNames || {}).filter(([k]) => onLinux(k)));
+      }
+    }
+    state.projectNames = { ...projectNames, ...names };
+    state.sessions = [...sessions, ...remote];
     for (const s of openSessions()) s.showRewrite();
     if (desk.built) {
       const live = new Set(sessions.map((s) => s.name));
@@ -595,16 +619,17 @@ profileEditor.addEventListener("submit", (event) => {
 $("#btn-refresh").addEventListener("click", () => { buzz(); loadSessions(); loadAccounts(); loadHistory(); loadUsage(); });
 
 /* ------------------------------------------------------------ new session */
-const form = { dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "" };
+const form = { dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "", pc: "" };
 const accAgent = (acc) => (["codex", "gemini", "shell"].includes(acc) ? acc : "claude");
 
 const baseName = (p) => p.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop().replace(/^~$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
-function uniqueName(n) {
+function uniqueName(n, pc = form.pc) {
   if (!n) return "";
+  const pre = pc ? LX : "";
   const taken = new Set(state.sessions.map((s) => s.name));
-  if (!taken.has(n)) return n;
-  for (let i = 2; i < 100; i++) if (!taken.has(`${n}-${i}`)) return `${n}-${i}`;
+  if (!taken.has(pre + n)) return n;
+  for (let i = 2; i < 100; i++) if (!taken.has(`${pre}${n}-${i}`)) return `${n}-${i}`;
   return n;
 }
 
@@ -618,7 +643,7 @@ function validateNew() {
   if (name && !ok) {
     msg.textContent = "Letters, numbers, - and _ only (max 40).";
     msg.classList.add("negative"); field.classList.add("invalid");
-  } else if (state.sessions.some((s) => s.name === name)) {
+  } else if (state.sessions.some((s) => s.name === (form.pc ? LX : "") + name)) {
     ok = false;
     msg.textContent = "A session with this name already exists.";
     msg.classList.add("negative"); field.classList.add("invalid");
@@ -664,10 +689,12 @@ function renderAccountChips() {
 function renderProfiles() {
   const agent = accAgent(form.account);
   const claude = agent === "claude";
-  const accounts = claude ? state.accounts || [] : (state.profiles || []).filter((p) => p.agent === agent);
+  const src = form.pc ? state.linux || {} : state;
+  const accounts = claude ? src.accounts || [] : (src.profiles || []).filter((p) => p.agent === agent);
   const cswap = claude && accounts.length > 0;
   $("#session-profiles").hidden = !(cswap || PROFILE_AGENTS.includes(agent));
-  $("#account-msg").textContent = cswap ? "Auto uses cswap’s account selection for this folder." : AGENT_HINT[agent];
+  $("#account-msg").textContent = cswap ? "Auto uses cswap’s account selection for this folder."
+    : form.pc && agent === "shell" ? "A plain login shell on the Linux server." : AGENT_HINT[agent];
   if ($("#session-profiles").hidden) return;
   const options = claude ? [["auto", "Auto"], ...accounts.map(a => [
     String(a.number), [a.label || "#" + a.number, a.plan, a.fiveHour == null ? "" : "5h " + Math.round(a.fiveHour) + "%"].filter(Boolean).join(" · "),
@@ -695,7 +722,7 @@ $("#account-chips").addEventListener("click", (e) => {
 
 function setDir(dir) {
   form.dir.value = dir;
-  if (!form.nameTouched) form.name.value = uniqueName(baseName(dir) || (windowsLocal ? "project" : ""));
+  if (!form.nameTouched) form.name.value = uniqueName(baseName(dir) || (windowsLocal && !form.pc ? "project" : ""));
   validateNew();
 }
 
@@ -721,6 +748,16 @@ $("#auto-folder").onclick = () => workspaceMode(true);
 $("#existing-folder").onclick = () => workspaceMode(false);
 
 async function openNewSession(dir, account = "auto") {
+  form.pc = onLinux(dir) ? "linux" : "";
+  if (form.pc) {
+    dir = bare(dir);
+    api("/api/linux/profiles").then(({ profiles, claude }) => {
+      state.linux = { profiles, accounts: claude };
+      if (form.pc) renderProfiles();
+    }, () => {});
+  }
+  $("#pick-folder").hidden = !windowsLocal || !!form.pc;
+  $("#new-title").textContent = form.pc ? "New session on Linux server" : "New session";
   form.nameTouched = false;
   $("#new-project-name").value = "";
   form.account = account;
@@ -753,7 +790,7 @@ const browse = { path: "~", hidden: false, seq: 0, typing: 0 };
 async function loadBrowse(path, quiet) {
   const seq = ++browse.seq;
   try {
-    const d = await api(`/api/browse?path=${encodeURIComponent(path)}&hidden=${browse.hidden ? 1 : 0}`);
+    const d = await api(pcApi(form.pc, "/api/browse") + `?path=${encodeURIComponent(path)}&hidden=${browse.hidden ? 1 : 0}`);
     if (seq !== browse.seq) return;
     browse.path = d.path;
     if (!quiet) setDir(d.path); // the folder you browse to is the one the session starts in
@@ -785,7 +822,7 @@ async function makeFolder() {
   const input = $("#browse-mk-name");
   if (!input.value.trim()) return;
   try {
-    const { path } = await api("/api/browse/mkdir", { method: "POST", body: JSON.stringify({ path: browse.path, name: input.value }) });
+    const { path } = await api(pcApi(form.pc, "/api/browse/mkdir"), { method: "POST", body: JSON.stringify({ path: browse.path, name: input.value }) });
     input.value = "";
     $("#browse-mk").hidden = true;
     setDir(path);
@@ -812,16 +849,18 @@ async function createSession() {
   btn.classList.add("loading");
   try {
     const project = form.autoFolder && $("#new-project-name").value.trim();
-    const { name } = await api("/api/sessions", {
+    const pre = form.pc ? LX : "";
+    const { name: created } = await api(pcApi(form.pc, "/api/sessions"), {
       method: "POST",
       body: JSON.stringify({ name: form.name.value.trim(), auto_folder: form.autoFolder, dir: form.dir.value.trim(), account: form.account, profile: form.profile, model: form.model, effort: form.effort }),
     });
+    const name = pre + created;
     closeSheet();
     await loadSessions();
     if (project) {
       const cwd = sessionInfo(name)?.path;
       if (cwd) {
-        try { await saveProjectName(cwd, project); renderDesk(); }
+        try { await saveProjectName(pre + cwd, project); renderDesk(); }
         catch (err) { toast(err.message, "negative"); }
       } else toast("Session started. Use the folder pencil to name the project.", "cautionary");
     }
@@ -976,7 +1015,7 @@ class Sess {
     this.initTerm();
     this.fitNow();
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const sock = new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(name)}?cols=${this.size.cols}&rows=${this.size.rows}`);
+    const sock = new WebSocket(`${proto}://${location.host}/ws/${onLinux(name) ? "linux/" : ""}${encodeURIComponent(bare(name))}?cols=${this.size.cols}&rows=${this.size.rows}`);
     sock.binaryType = "arraybuffer";
     this.ws = sock;
     this.fixed = null;
@@ -1061,7 +1100,7 @@ class Sess {
           this.scrolled = true;
           this.setStatus("Viewing history · return to live", "#3385ff");
         }
-        if (windowsLocal || this.fixed || sessionInfo(this.name)?.host) {
+        if ((windowsLocal && !onLinux(this.name)) || this.fixed || sessionInfo(this.name)?.host) {
           const term = this.term;
           if (term.modes.mouseTrackingMode !== "none") {
             const wheel = lines > 0 ? "\x1b[<64;1;1M" : "\x1b[<65;1;1M";
@@ -1121,7 +1160,7 @@ class Sess {
     if (!this.scrolled) return;
     this.scrolled = false;
     if (this.historyView) { this.historyView.remove(); this.historyView = null; }
-    else if (windowsLocal || this.fixed || sessionInfo(this.name)?.host) this.term?.scrollToBottom();
+    else if ((windowsLocal && !onLinux(this.name)) || this.fixed || sessionInfo(this.name)?.host) this.term?.scrollToBottom();
     else this.send({ t: "s", n: 0 });
     if (/^(Viewing|Transcript)/.test(this.el.status.lastElementChild.textContent)) this.setStatus(null);
   }
@@ -1340,7 +1379,7 @@ class Sess {
     if (lines.some((l) => /^[❯›](?:\s|$)/.test(l))) return true;
     const agent = agentOf(sessionInfo(this.name));
     if (agent === "claude" || agent === "codex") return false;
-    if (windowsLocal && agent === "shell") return /^PS .+>/.test(lines[0]);
+    if (windowsLocal && !onLinux(this.name) && agent === "shell") return /^PS .+>/.test(lines[0]);
     return lines.some((l) => /^[>»$#](?:\s|$)/.test(l)) || (agent === "shell" && term.modes.bracketedPasteMode);
   }
 
@@ -1480,7 +1519,7 @@ class Sess {
         const file = await shrinkImage(raw);
         const fd = new FormData();
         fd.append("file", file, file.name || "pasted.png");
-        const { path } = await api("/api/upload", { method: "POST", body: fd });
+        const { path } = await api(pcApi(onLinux(this.name) && "linux", "/api/upload"), { method: "POST", body: fd });
         if (this.desktop) this.addUpload(path, file); else this.insertAtCursor(path + " ");
       } catch (err) {
         toast(err.message, "negative", 4000);
@@ -1680,8 +1719,8 @@ class Sess {
 
   renderChat(messages) {
     const scope = this.past ? (this.past.host || this.past.sub ? null :
-      {agent:this.past.agent, sid:this.past.id, profile:this.past.profile || ""}) :
-      this.name && !sessionInfo(this.name)?.host ? {session:this.name} : null;
+      {agent:this.past.agent, sid:this.past.id, profile:this.past.profile || "", ...(this.past.pc ? {pc:this.past.pc} : {})}) :
+      this.name && !sessionInfo(this.name)?.host ? {session:bare(this.name), ...(onLinux(this.name) ? {pc:"linux"} : {})} : null;
     const html = [];
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
@@ -1741,7 +1780,7 @@ class Sess {
     this.chatBusy = true;
     try {
       const url = past
-        ? `/api/${past.sub ? "subagents" : "history"}/${past.agent}/${encodeURIComponent(past.id)}/chat`
+        ? pcApi(past.pc, `/api/${past.sub ? "subagents" : "history"}/${past.agent}/${encodeURIComponent(past.id)}/chat`)
         : `/api/sessions/${encodeURIComponent(name)}/chat`;
       const query = past ? conversationScope(past) : new URLSearchParams();
       query.set("since", force ? "" : this.chatVersion);
@@ -1754,7 +1793,10 @@ class Sess {
       const stick = force || atBottom(chat);
       this.renderFoot(data.status, data.choices);
       if (past?.sub) this.subInfo = data.sub || this.subInfo;
-      else if (!past) { this.renderSubs(data.subagents || []); this.hooks.subs?.(data.subagents || []); }
+      else if (!past) {
+        const subs = (data.subagents || []).map((b) => (onLinux(name) ? { ...b, pc: "linux" } : b));
+        this.renderSubs(subs); this.hooks.subs?.(subs);
+      }
       if (!data.same) {
         this.chatVersion = data.version;
         if (!data.transcript) {
@@ -2005,7 +2047,7 @@ const SUBV = new Sess(
   { chatLoaded: () => renderSubHead() },
 );
 SUBV.mode = "chat";
-const subPast = (b) => ({ agent: b.agent, id: b.id, title: b.title, cwd: "", sub: true, host: b.host, profile: b.profile, profileLabel: b.profileLabel });
+const subPast = (b) => ({ agent: b.agent, id: b.id, title: b.title, cwd: "", sub: true, host: b.host, profile: b.profile, profileLabel: b.profileLabel, ...(b.pc === "linux" ? { pc: "linux" } : {}) });
 function renderSubHead() {
   const b = SUBV.subInfo || {}, p = SUBV.past, sub = !p || p.sub;
   $("#btn-sub-continue").hidden = sub || !!p.host; // Windows: resume there with `wm claude --resume <id>`
@@ -2349,8 +2391,9 @@ const chat = $("#chat");
 
 async function openProjectFile(href) {
   const query = new URL(href).search;
+  const lx = new URL(href).pathname.startsWith("/api/linux/");
   try {
-    const {path, homePath, native} = await api("/api/chat-file/info" + query);
+    const {path, homePath, native} = await api(pcApi(lx && "linux", "/api/chat-file/info") + query);
     const windows = /Windows/i.test(navigator.userAgent);
     const host = shareHost();
     const share = windows && !native && homePath && /^[\w.-]+$/.test(host) &&
@@ -2359,8 +2402,13 @@ async function openProjectFile(href) {
     const items = [];
     if (/\.pdf$/i.test(path) && (native || share)) {
       items.push({icon:I.open, label:"Open in SumatraPDF",
-        desc:native ? "On this PC" : "Requires the Domus PDF handler on this PC",
+        desc:native ? "On this PC" : lx && windowsLocal ? "Over the Windows share" : "Requires the Domus PDF handler on this PC",
         onClick:async () => {
+          if (lx && windowsLocal) {
+            try { await api("/api/chat-file/sumatra?" + new URLSearchParams({path:homePath, share:host}), {method:"POST"}); }
+            catch (err) { toast(err.message, "negative"); }
+            return;
+          }
           if (!native) {
             const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(homePath)))
               .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -2403,7 +2451,8 @@ function chatLink(label, value, scope) {
         path = url.pathname.replace(/^\/([a-z]:\/)/i, "$1");
       }
       path = decodeURIComponent(path.replace(/#L\d+.*$/, ""));
-      href = "/api/chat-file?" + new URLSearchParams({...scope, path});
+      const {pc, ...where} = scope;
+      href = pcApi(pc, "/api/chat-file") + "?" + new URLSearchParams({...where, path});
     } catch { return null; }
   }
   const image = /\.(?:png|jpe?g|gif|webp|avif)(?:[?#]|$)/i.test(raw);
@@ -2834,14 +2883,14 @@ const occupied = (p) => !!(p.s.name || p.s.past);
 function savedEntry(x, i) {
   if (!x) return null;
   const slot = Number.isInteger(x.slot) && x.slot >= 0 && x.slot < 4 && x.slot % desk.preset === i ? x.slot : i;
-  if (typeof x.name === "string" && NAME_RE.test(x.name)) {
+  if (typeof x.name === "string" && NAME_RE.test(bare(x.name))) {
     return { name: x.name, mode: x.mode === "term" ? "term" : "chat", past: null, slot };
   }
   const sp = x.past;
   if (!sp || !AGENTS.includes(sp.agent) || !(sp.sub ? SUB_ID_RE : ID_RE).test(sp.id || "")) return null;
   return { name: null, mode: "chat", slot, past: {
     agent: sp.agent, id: sp.id, title: String(sp.title || ""), cwd: String(sp.cwd || ""),
-    host: sp.host, profile: sp.profile, profileLabel: sp.profileLabel, ...(sp.sub ? { sub: true } : {}),
+    host: sp.host, profile: sp.profile, profileLabel: sp.profileLabel, ...(sp.sub ? { sub: true } : {}), ...(sp.pc === "linux" ? { pc: "linux" } : {}),
   } };
 }
 
@@ -3136,7 +3185,7 @@ function displayEntry(p, entry) {
 }
 
 function placeIn(p, name, mode) {
-  if (!NAME_RE.test(name || "")) return;
+  if (!NAME_RE.test(bare(name || ""))) return;
   if (p.s.name !== name) assignPane(p, name, mode);
   else if (mode && mode !== p.s.mode) setPaneMode(p, mode);
   focusPane(p.i, true);
@@ -3165,12 +3214,12 @@ function placePast(e) {
 async function continuePast(sess, btn, open) {
   const past = sess.past;
   if (!past) return;
-  const name = uniqueName(`${(baseName(past.cwd) || "home").slice(0, 30)}-${past.id.slice(-4)}`);
+  const name = uniqueName(`${(baseName(past.cwd) || "home").slice(0, 30)}-${past.id.slice(-4)}`, past.pc);
   btn.classList.add("loading");
   try {
-    await api("/api/sessions", { method: "POST", body: JSON.stringify({ name, dir: past.cwd, account: "auto", resume: past.id, profile: past.profile || "" }) });
+    await api(pcApi(past.pc, "/api/sessions"), { method: "POST", body: JSON.stringify({ name, dir: past.cwd, account: "auto", resume: past.id, profile: past.profile || "" }) });
     await loadSessions();
-    if (sess.past === past) open(name);
+    if (sess.past === past) open((past.pc ? LX : "") + name);
     loadHistory();
   } catch (err) {
     toast(err.message, "negative", 4000);
@@ -3282,7 +3331,7 @@ function renderPaneHead(p) {
   const live = name && !past && s;
   for (const kind of ["model", "effort"]) { // Claude and Codex: switch for this session only (server drives the CLI's picker)
     const sel = $(`.pane-${kind}`, p.root);
-    sel.hidden = windowsLocal || !(live && !s.host && (agent === "claude" || agent === "codex"));
+    sel.hidden = (windowsLocal && !s?.pc) || !(live && !s.host && (agent === "claude" || agent === "codex"));
     if (sel.hidden) continue;
     if (sel.dataset.agent !== agent) { sel.innerHTML = paneOptions(agent, kind); sel.dataset.agent = agent; }
     if (document.activeElement !== sel && !sel.disabled) sel.value = s[kind] || "";
@@ -3352,13 +3401,14 @@ function editInline(target, value, max, label, save, btn) {
 }
 
 function startRename(name, past, target, btn) {
-  if (name) editInline(target, name, 40, `New name for ${name}`, (v) => renameSession(name, v), btn);
+  if (name) editInline(target, bare(name), 40, `New name for ${bare(name)}`, (v) => renameSession(name, v), btn);
   else if (past) editInline(target, past.title, 120, "Conversation title (empty = automatic)", (v) => renamePast(past, v), btn);
 }
 
-async function renameSession(old, name) {
-  if (!NAME_RE.test(name)) throw new Error("Use letters, numbers, - or _ (max 40).");
-  await api(`/api/sessions/${encodeURIComponent(old)}/rename`, { method: "POST", body: JSON.stringify({ name }) });
+async function renameSession(old, typed) {
+  if (!NAME_RE.test(typed)) throw new Error("Use letters, numbers, - or _ (max 40).");
+  await api(`/api/sessions/${encodeURIComponent(old)}/rename`, { method: "POST", body: JSON.stringify({ name: typed }) });
+  const name = (onLinux(old) ? LX : "") + typed;
   const draft = localStorage.getItem(`draft:${old}`);
   if (draft !== null) { localStorage.setItem(`draft:${name}`, draft); localStorage.removeItem(`draft:${old}`); }
   if (desk.alerts.delete(old)) desk.alerts.add(name);
@@ -3369,7 +3419,7 @@ async function renameSession(old, name) {
 }
 
 async function renamePast(past, title) {
-  const r = await api(`/api/history/${past.agent}/${encodeURIComponent(past.id)}/title?${conversationScope(past)}`, { method: "POST", body: JSON.stringify({ title }) });
+  const r = await api(pcApi(past.pc, `/api/history/${past.agent}/${encodeURIComponent(past.id)}/title`) + `?${conversationScope(past)}`, { method: "POST", body: JSON.stringify({ title }) });
   for (const x of [...desk.history.flatMap((f) => f.items), ...desk.panes.flatMap((p) => [p.s.past, ...p.stack.map((x) => x.past)]), SUBV.past]) {
     if (x && conversationKey(x) === conversationKey(past)) x.title = r.title;
   }
@@ -3380,8 +3430,16 @@ async function renamePast(past, title) {
 const hm = (t) => new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dhm = (t) => new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 async function loadUsage() {
-  let u;
-  try { u = await api("/api/usage"); } catch { return; }
+  let u, lx = null;
+  const remote = linuxServer && api("/api/linux/usage").catch(() => null);
+  try { u = await api("/api/usage"); lx = remote && await remote; } catch { return; }
+  const rows = [...usageRows(u, lx ? "This PC" : ""), ...(lx ? usageRows(lx, "Linux server") : [])];
+  for (const el of [$("#desk-usage"), $("#home-usage")]) {
+    el.innerHTML = rows.join("");
+    el.hidden = !rows.length;
+  }
+}
+function usageRows(u, where = "") {
   const pct = (v) => (v == null ? "–" : `${Math.round(v)}%`);
   const rows = [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"]].filter(([k]) => u[k]).map(([k, name]) => {
     const x = u[k];
@@ -3390,18 +3448,20 @@ async function loadUsage() {
     // one thin line gauge each for the 5-hour and weekly windows
     const gauge = (label, v, reset) => `<span class="dg-gauge${v >= 80 ? " hot" : ""}"><b>${label}</b><i><u style="width:${Math.min(100, v || 0)}%"></u></i><span>${pct(v)}</span><span class="t-caption1">${reset}</span></span>`;
     // two lines per AI: the 5-hour window, then the week, each with its reset time
-    return `<div class="du" role="group" title="${esc(tip)}" aria-label="${esc(tip)}">${I[k]}<div class="du-lines">${gauge("5h", x.five, x.fiveReset ? hm(x.fiveReset) : "reset")}` +
+    const tip2 = where ? `${where} · ${tip}` : tip;
+    return `<div class="du" role="group" title="${esc(tip2)}" aria-label="${esc(tip2)}">${I[k]}<div class="du-lines">${gauge("5h", x.five, x.fiveReset ? hm(x.fiveReset) : "reset")}` +
       `${gauge("W", x.week, x.weekReset ? dhm(x.weekReset) : "reset")}</div></div>`;
   });
-  for (const el of [$("#desk-usage"), $("#home-usage")]) {
-    el.innerHTML = rows.join("");
-    el.hidden = !rows.length;
-  }
+  return where && rows.length ? [`<div class="du-pc t-caption1">${esc(where)}</div>`, ...rows] : rows;
 }
 
+// a Linux server folder as the page keys it; its Windows-PC group is this PC's own
+const linuxFolder = (f) => ({ ...f, cwd: LX + f.cwd, pc: "linux", items: f.items.map((e) => ({ ...e, pc: "linux" })) });
 async function loadHistory() {
+  const remote = linuxServer && api("/api/linux/history").then(({ folders }) =>
+    folders.filter((f) => f.cwd !== WIN_GROUP).map(linuxFolder), () => desk.history.filter((f) => f.pc));
   try {
-    desk.history = (await api("/api/history")).folders;
+    desk.history = [...(await api("/api/history")).folders, ...(remote ? await remote : [])];
     renderDesk();
   } catch { /* the sidebar still shows live sessions */ }
 }
@@ -3410,8 +3470,8 @@ async function morePast(cwd) {
   const f = desk.history.find((x) => x.cwd === cwd);
   if (!f) return;
   try {
-    const { folders } = await api(`/api/history?cwd=${encodeURIComponent(cwd)}&offset=${f.items.length}`);
-    if (folders[0]) f.items.push(...folders[0].items);
+    const { folders } = await api(pcApi(f.pc, "/api/history") + `?cwd=${encodeURIComponent(bare(cwd))}&offset=${f.items.length}`);
+    if (folders[0]) f.items.push(...(f.pc ? linuxFolder(folders[0]) : folders[0]).items);
     renderDesk();
   } catch (err) { toast(err.message, "negative"); }
 }
@@ -3421,29 +3481,31 @@ async function morePast(cwd) {
 function deskGroups() {
   const groups = new Map();
   const get = (cwd) => groups.get(cwd) || groups.set(cwd, { cwd, t: 0, live: [], past: null }).get(cwd);
-  for (const s of state.sessions) { const g = get(s.host ? WIN_GROUP : s.path); g.live.push(s); g.t = Math.max(g.t, s.activity); }
+  for (const s of state.sessions) { const g = get(s.pc ? LX + s.path : s.host ? WIN_GROUP : s.path); g.live.push(s); g.t = Math.max(g.t, s.activity); }
   for (const f of desk.history) { const g = get(f.cwd); g.past = f; g.t = Math.max(g.t, f.mtime); }
   const order = loadJSON("deskOrder", []);
   const rank = (g) => { const i = order.indexOf(g.cwd); return i < 0 ? -1 : i; };
   return [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.t - a.t);
 }
 
-async function saveProjectName(cwd, name) {
-  const saved = await api("/api/projects/name", {method:"POST", body:JSON.stringify({cwd, name})});
-  state.projectNames = {...state.projectNames, [cwd]:saved.name};
+async function saveProjectName(key, name) {
+  const saved = await api(pcApi(onLinux(key) && "linux", "/api/projects/name"), {method:"POST", body:JSON.stringify({cwd:bare(key), name})});
+  state.projectNames = {...state.projectNames, [key]:saved.name};
 }
 
-function explorerAvailable(cwd) {
-  return cwd !== WIN_GROUP && (windowsLocal || (/Windows/i.test(navigator.userAgent) &&
-    (cwd === "~" || cwd.startsWith("~/"))));
+function explorerAvailable(key) {
+  const cwd = bare(key), home = cwd === "~" || cwd.startsWith("~/");
+  return cwd !== WIN_GROUP && (onLinux(key) ? home : windowsLocal || (/Windows/i.test(navigator.userAgent) && home));
 }
 
-async function openProjectFolder(cwd) {
+async function openProjectFolder(key) {
   if (windowsLocal) {
-    try { await api("/api/projects/explorer", {method:"POST", body:JSON.stringify({cwd})}); }
+    const body = onLinux(key) ? {cwd:bare(key), share:shareHost()} : {cwd:key};
+    try { await api("/api/projects/explorer", {method:"POST", body:JSON.stringify(body)}); }
     catch (err) { toast(err.message, "negative"); }
     return;
   }
+  const cwd = key;
   const relative = cwd === "~" ? "." : cwd.slice(2);
   // No helper needed: copy the Samba path on the host serving this page (the Tailscale name) for Explorer's address bar.
   const unc = `\\\\${shareHost()}\\home` + (relative === "." ? "" : "\\" + relative.replaceAll("/", "\\"));
@@ -3483,7 +3545,7 @@ function groupsHTML(shown, pastShown, phone) {
     const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? `${s.attached} attached` : "Attached"}</span>` : "";
     const preview = phone && st?.message && (st.state === "done" || st.state === "waiting") ? `<span class="preview">${esc(st.message)}</span>` : "";
     return `<div class="ds${shown.has(s.name) ? " shown" : ""}${desk.alerts.has(s.name) ? " alert" : ""}"${drag} data-name="${esc(s.name)}">
-      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(s.name)}</span>${profileBadge(s)}${statusBadge(st)}${winBadge(s)}${where}${att}</span>${s.host ? `<span class="desc">${esc(s.path)}</span>` : AGENT_NAMES[agent] ? (s.model || s.effort ? `<span class="desc">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") : `<span class="desc">${esc(agent || s.command)}</span>`}${preview}</button>
+      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${winBadge(s)}${where}${att}</span>${s.host ? `<span class="desc">${esc(s.path)}</span>` : AGENT_NAMES[agent] ? (s.model || s.effort ? `<span class="desc">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") : `<span class="desc">${esc(agent || s.command)}</span>`}${preview}</button>
       ${s.host ? "" : `<button type="button" class="icon-btn" data-rename aria-label="Rename ${esc(s.name)}" title="Rename">${I.edit}</button>`}
       <button type="button" class="icon-btn" data-more aria-label="Options for ${esc(s.name)}">${I.more}</button>
     </div>`;
@@ -3495,22 +3557,42 @@ function groupsHTML(shown, pastShown, phone) {
       <button type="button" class="icon-btn" data-rename-past="${esc(key)}" aria-label="Rename ${esc(e.title || "(untitled)")}" title="Rename">${I.edit}</button></div>`;
   }).join("") +
     (f.items.length < f.total ? `<button type="button" class="dg-more" data-more-past="${esc(f.cwd)}">More (${f.total - f.items.length})</button>` : "");
-  const groups = deskGroups();
-  return groups.length ? groups.map((g) => {
+  const groupHTML = (g) => {
     const open = desk.pastOpen.has(g.cwd), fold = folderOpen(g);
-    const cwd = esc(g.cwd), label = esc(state.projectNames?.[g.cwd] || g.cwd);
+    const cwd = esc(g.cwd), label = esc(state.projectNames?.[g.cwd] || (linuxServer ? shortPath(g.cwd) : g.cwd));
     const explorer = explorerAvailable(g.cwd);
     return `<div class="dg" data-dir="${cwd}">
       <div class="dg-head"${drag} title="${phone ? "Hold, then drag" : "Drag"} to reorder folders">
         <button type="button" class="dg-toggle dg-fold" data-fold="${cwd}" aria-label="Toggle ${label}" aria-expanded="${fold}">${I.chevronR}</button>
-        <button type="button" class="dg-project" ${explorer ? "data-explorer" : "data-fold"}="${cwd}" title="${explorer ? "Open in File Explorer · " : ""}${cwd}"><span class="dg-path">${label}</span></button>
+        <button type="button" class="dg-project" ${explorer ? "data-explorer" : "data-fold"}="${cwd}" title="${explorer ? "Open in File Explorer · " : ""}${esc(bare(g.cwd))}"><span class="dg-path">${label}</span></button>
         ${!fold && g.live.length ? `<span class="dg-count">${g.live.length}</span>` : ""}
         ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="icon-btn dg-rename" data-project-name="${cwd}" title="Name project" aria-label="Name project ${label}">${I.edit}</button>
-        <button type="button" class="dg-new" data-new="${cwd}" title="New session in ${cwd}" aria-label="New session in ${cwd}">${I.plus}<span>New session</span></button>`}</div>
+        <button type="button" class="dg-new" data-new="${cwd}" title="New session in ${esc(bare(g.cwd))}" aria-label="New session in ${esc(bare(g.cwd))}">${I.plus}<span>New session</span></button>`}</div>
       ${!fold ? "" : g.live.map(liveRow).join("") +
         (g.past ? `<button type="button" class="dg-toggle" data-toggle="${esc(g.cwd)}" aria-expanded="${open}">${I.chevronR}<span>Past conversations (${g.past.total})</span></button>${open ? pastRows(g.past) : ""}` : "")}
     </div>`;
-  }).join("") : `<div class="empty"><div class="t-headline2">No sessions yet</div><div class="t-body2">Start one with “New session”.</div></div>`;
+  };
+  const groups = deskGroups();
+  const empty = `<div class="empty"><div class="t-headline2">No sessions yet</div><div class="t-body2">Start one with “New session”.</div></div>`;
+  if (!linuxServer) return groups.length ? groups.map(groupHTML).join("") : empty;
+  // a Linux server is set: each PC is a collapsible section, its folders inside ("deskPcs" keeps the state)
+  const pcs = loadJSON("deskPcs", {});
+  return [["local", "This PC", groups.filter((g) => !onLinux(g.cwd))], ["linux", "Linux server", groups.filter((g) => onLinux(g.cwd))]].map(([pc, name, list]) => {
+    const fold = pcs[pc] ?? true, live = list.reduce((n, g) => n + g.live.length, 0);
+    const off = pc === "linux" && state.linuxOffline ? `<div class="pc-off t-caption1" role="status">Offline · ${esc(state.linuxOffline)}</div>` : "";
+    return `<section class="pc" data-pc="${pc}"><div class="pc-head">
+      <button type="button" class="pc-fold" data-pc-fold="${pc}" aria-expanded="${fold}" title="${pc === "linux" ? esc(linuxServer) : "Windows"}">${I.chevronR}<span>${name}</span>${!fold && live ? `<span class="dg-count">${live}</span>` : ""}</button>
+      ${pc === "linux" ? `<button type="button" class="icon-btn" data-new="${LX}~" title="New session on the Linux server" aria-label="New session on the Linux server">${I.plus}</button>` : ""}</div>
+      ${fold ? off + (list.map(groupHTML).join("") || `<div class="pc-off t-caption1">${pc === "linux" && state.linuxOffline ? "" : "No sessions yet"}</div>`) : off}</section>`;
+  }).join("");
+}
+
+// a folder label inside its PC section: the path under that PC's home ("~\Research", "~/mobile-cc")
+function shortPath(key) {
+  const cwd = bare(key), home = state.home;
+  if (onLinux(key) || !home || cwd.length < home.length || cwd.slice(0, home.length).toLowerCase() !== home.toLowerCase()) return cwd;
+  const rest = cwd.slice(home.length);
+  return rest === "" ? "~" : /^[\\/]/.test(rest) ? "~" + rest : cwd;
 }
 
 /* in-app notifications from the hook events */
@@ -3576,8 +3658,33 @@ window.addEventListener("themechange", () => {
 });
 $("#desk-theme").addEventListener("click", cycleTheme);
 // Windows share host for \\host\home paths: defaults to this page's host; set it when Windows reaches Samba by another name/IP
-const shareHost = () => localStorage.getItem("shareHost") || location.hostname;
-function renderShareHost() { $("#desk-share-val").textContent = shareHost(); }
+const shareHost = () => localStorage.getItem("shareHost") || (linuxServer && new URL(linuxServer).hostname) || location.hostname;
+function renderShareHost() {
+  $("#desk-share-val").textContent = shareHost();
+  if (windowsLocal) $("#desk-share").style.display = linuxServer ? "" : "none"; // native: only Linux files need it
+}
+// native Windows app: the Linux Domus listed next to this PC's sessions (stored by the local server)
+function renderLinuxServer() {
+  $("#desk-linux").hidden = !windowsLocal;
+  $("#desk-linux-val").textContent = linuxServer ? new URL(linuxServer).hostname.split(".")[0] : "Off";
+}
+$("#desk-linux").addEventListener("click", async () => {
+  const v = prompt("Linux Domus address, like https://server.your-tailnet.ts.net. Empty = off.", linuxServer);
+  if (v === null) return;
+  try {
+    ({ url: linuxServer } = await api("/api/linux-server", { method: "POST", body: JSON.stringify({ url: v.trim() }) }));
+  } catch (err) { toast(err.message, "negative", 4000); return; }
+  state.linuxOffline = "";
+  renderLinuxServer();
+  renderShareHost();
+  if (!linuxServer) {
+    state.sessions = state.sessions.filter((s) => !s.pc);
+    desk.history = desk.history.filter((f) => !f.pc);
+  }
+  await loadSessions();
+  loadHistory();
+  loadUsage();
+});
 $("#desk-share").addEventListener("click", () => {
   const v = prompt("Server name or IP you use in File Explorer (\\\\<this>\\home). Empty = this page's host.", shareHost());
   if (v === null) return;
@@ -3599,9 +3706,14 @@ $("#desk-notify").addEventListener("click", async () => {
 
 /* sidebar (desktop) and the phone home list */
 function onListClick(e) {
-  const b = e.target.closest("[data-explorer], [data-project-name], [data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past]");
+  const b = e.target.closest("[data-explorer], [data-project-name], [data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past], [data-pc-fold]");
   if (b) {
-    if (b.dataset.explorer) openProjectFolder(b.dataset.explorer);
+    if (b.dataset.pcFold) {
+      const pcs = loadJSON("deskPcs", {});
+      pcs[b.dataset.pcFold] = !(pcs[b.dataset.pcFold] ?? true);
+      localStorage.setItem("deskPcs", JSON.stringify(pcs));
+      renderDesk();
+    } else if (b.dataset.explorer) openProjectFolder(b.dataset.explorer);
     else if (b.dataset.projectName) {
       const cwd = b.dataset.projectName;
       const target = $(".dg-project", b.closest(".dg-head"));

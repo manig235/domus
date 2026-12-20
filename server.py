@@ -31,16 +31,17 @@ from email.errors import HeaderParseError
 from email.header import decode_header, make_header
 from pathlib import Path, PureWindowsPath
 from typing import Literal
-from urllib.parse import quote, unquote
-from urllib.request import Request as URLRequest, urlopen
+from urllib.error import HTTPError
+from urllib.parse import quote, unquote, urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request as URLRequest, build_opener, urlopen
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 WINDOWS = os.name == "nt"
-WINDOWS_VERSION = "0.2.0-beta.4"  # the Windows desktop release; windows/build.ps1 passes it to the installer
+WINDOWS_VERSION = "0.2.0-beta.5"  # the Windows desktop release; windows/build.ps1 passes it to the installer
 if WINDOWS:
     from . import native
 else:
@@ -406,7 +407,7 @@ def api_sessions():
         del _status[gone]
     result = {"sessions": sessions + [r.pane() for r in list(_remote.values())], "projectNames": _project_names}
     if WINDOWS:
-        result["windowsLocal"] = True
+        result.update(windowsLocal=True, home=str(HOME), linuxServer=linux_base())
     return result
 
 
@@ -2521,15 +2522,35 @@ def name_project(body: ProjectName):
     return {"name": label}
 
 
+class ExplorerFolder(ProjectFolder):
+    share: str = Field("", max_length=253)  # a Linux server's Samba host: open \\share\home\<cwd under ~>
+
+
+def share_path(host: str, rel: str) -> str:
+    r"""\\host\home\rel: a file or folder under the Linux home, as the Windows PC reaches it over Samba."""
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if not LINUX_HOST.fullmatch(host.lower()) or rel.startswith(("/", chr(92))) or ".." in parts \
+            or re.search(r'[\\:*?"<>|\0]', rel):
+        raise HTTPException(400, "Choose a path in the Linux home folder.")
+    return "".join([f"\\\\{host}\\home", *(f"\\{p}" for p in parts)])
+
+
 @app.post("/api/projects/explorer")
-def open_explorer(request: Request, body: ProjectFolder):
+def open_explorer(request: Request, body: ExplorerFolder):
     if not WINDOWS or not request.scope.get(LOCAL_ACCESS):
         raise HTTPException(403, "Explorer requires the local Windows app.")
-    if body.cwd.startswith(("/", chr(92))) or ".." in Path(body.cwd).parts:
+    if body.share:
+        if body.cwd != "~" and not body.cwd.startswith("~/"):
+            raise HTTPException(400, "Choose a folder in the Linux home folder.")
+        folder = share_path(body.share, body.cwd[2:])
+        if not Path(folder).is_dir():
+            raise HTTPException(404, f"Folder unavailable. Check access to {folder}")
+    elif body.cwd.startswith(("/", chr(92))) or ".." in Path(body.cwd).parts:
         raise HTTPException(400, "Choose a local project folder.")
-    folder = home_path(body.cwd)
-    if not folder.is_dir() or not re.fullmatch(r"[A-Za-z]:", folder.drive):
-        raise HTTPException(404, "Local project folder not found.")
+    else:
+        folder = home_path(body.cwd)
+        if not folder.is_dir() or not re.fullmatch(r"[A-Za-z]:", folder.drive):
+            raise HTTPException(404, "Local project folder not found.")
     try:
         subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), str(folder)])
     except OSError as exc:
@@ -2835,10 +2856,12 @@ def chat_file_info(path: str, session: str = "", agent: str = "", sid: str = "",
 
 
 @app.post("/api/chat-file/sumatra")
-def open_sumatra(request: Request, path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None):
+def open_sumatra(request: Request, path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None,
+                 share: str = ""):
     if not WINDOWS or not request.scope.get(LOCAL_ACCESS):
         raise HTTPException(403, "Open this file from the local Windows app.")
-    file = Path(chat_file(path, session, agent, sid, profile).path)
+    # share: `path` is relative to the Linux home, opened over Samba
+    file = Path(share_path(share, path) if share else chat_file(path, session, agent, sid, profile).path)
     if file.suffix.lower() != ".pdf":
         raise HTTPException(400, "Select a PDF file.")
     for key in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"):
@@ -3347,6 +3370,141 @@ def api_windows_files():
                 st = f.stat()
                 out[f.relative_to(WIN_ROOT).as_posix()] = [st.st_size, st.st_mtime]
     return {"files": out}
+
+
+# ---------------------------------------------------------------- Linux server, reached from the Windows app
+# The native Windows page lists a Linux Domus's sessions next to its own. This server is the client: the page never
+# talks to Linux, and nothing of the browser's (Origin, Cookie) is forwarded. Linux checks this PC's Tailscale identity.
+
+LINUX_FILE = PROFILE_ROOT.parent / "linux-server.json"
+LINUX_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
+LINUX_DENY = {"events", "linux", "notify", "remote", "windows"}  # streaming or loopback/wrapper-only upstream routes
+LINUX_HEADERS = ("content-type", "content-disposition", "content-security-policy")
+_linux: dict[str, str] = {}
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a 3xx stays an error: never follow the configured server elsewhere
+
+
+_linux_open = build_opener(ProxyHandler({}), _NoRedirect).open
+
+
+def linux_url(raw: str) -> str:
+    """The normalized https://host[:port] of a Linux Domus; plain http only for loopback (tests, local dev)."""
+    try:
+        u = urlsplit(raw.strip())
+        host, port = u.hostname or "", u.port
+    except ValueError:
+        host, port, u = "", None, None
+    if not u or u.username is not None or u.password is not None or u.path not in ("", "/") or u.query \
+            or u.fragment or "@" in u.netloc or not LINUX_HOST.fullmatch(host) \
+            or not (u.scheme == "https" or (u.scheme == "http" and host in ("localhost", "127.0.0.1"))):
+        raise HTTPException(400, "Enter the Linux Domus address, like https://server.your-tailnet.ts.net")
+    return f"{u.scheme}://{host}" + (f":{port}" if port else "")
+
+
+def linux_base() -> str:
+    if "url" not in _linux:
+        try:
+            _linux["url"] = linux_url(json.loads(LINUX_FILE.read_text(encoding="utf-8"))["url"])
+        except (OSError, ValueError, KeyError, TypeError, HTTPException):
+            _linux["url"] = ""
+    return _linux["url"]
+
+
+def local_app(connection: Request | WebSocket) -> bool:
+    return WINDOWS and bool(connection.scope.get(LOCAL_ACCESS))
+
+
+class LinuxServer(BaseModel):
+    url: str = Field(max_length=300)
+
+
+@app.post("/api/linux-server")
+def set_linux_server(request: Request, body: LinuxServer):
+    if not local_app(request):
+        raise HTTPException(403, "Set the Linux server in the Windows app.")
+    url = linux_url(body.url) if body.url.strip() else ""
+    try:
+        LINUX_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LINUX_FILE.write_text(json.dumps({"url": url}), encoding="utf-8")
+    except OSError as exc:
+        raise HTTPException(500, "Could not save the Linux server.") from exc
+    _linux["url"] = url
+    return {"url": url}
+
+
+@app.api_route("/api/linux/{rest:path}", methods=["GET", "POST", "PATCH", "DELETE"])
+async def linux_proxy(request: Request, rest: str):
+    if not local_app(request):
+        raise HTTPException(403, "Only the Windows app reaches the Linux server.")
+    base = linux_base()
+    parts = rest.split("/")
+    if not base or any(p in ("", ".", "..") for p in parts) or parts[0] in LINUX_DENY:
+        raise HTTPException(404, "Not available on the Linux server.")
+    url = f"{base}/api/{quote(rest, safe='/')}" + (f"?{request.url.query}" if request.url.query else "")
+    body = await request.body()
+    headers = {"User-Agent": "Domus-Windows"}
+    if request.headers.get("content-type"):
+        headers["Content-Type"] = request.headers["content-type"]
+
+    def fetch():
+        req = URLRequest(url, data=body or None, method=request.method, headers=headers)
+        try:
+            # shortcut: whole bodies in memory (chat files, uploads up to MAX_UPLOAD); stream if large files matter
+            with _linux_open(req, timeout=10) as r:
+                return r.status, r.headers, r.read()
+        except HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    try:
+        status, got, data = await asyncio.to_thread(fetch)
+    except (OSError, ValueError):
+        return JSONResponse({"detail": "Linux server unreachable."}, status_code=502)
+    return Response(data, status_code=status, headers={k: got[k] for k in LINUX_HEADERS if got.get(k)})
+
+
+@app.websocket("/ws/linux/{name}")
+async def ws_linux(ws: WebSocket, name: str):
+    base = linux_base() if local_app(ws) and origin_ok(ws.headers) else ""
+    if not base or not NAME_RE.fullmatch(name):
+        await ws.close(code=4403)
+        return
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import InvalidHandshake
+
+    await ws.accept()
+    target = "ws" + base[4:] + f"/ws/{name}" + (f"?{ws.url.query}" if ws.url.query else "")
+    try:
+        upstream = await connect(target, proxy=None, open_timeout=10, max_size=None, user_agent_header="Domus-Windows")
+    except (OSError, InvalidHandshake, TimeoutError):
+        await ws.close(code=1011)
+        return
+
+    async def down():
+        async for msg in upstream:
+            await (ws.send_bytes(msg) if isinstance(msg, bytes) else ws.send_text(msg))
+
+    async def up():
+        while True:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                return
+            await upstream.send(msg["text"] if msg.get("text") is not None else msg.get("bytes") or b"")
+
+    tasks = [asyncio.create_task(down()), asyncio.create_task(up())]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)  # a side that closed first ends its pump with an error
+        await upstream.close()
+        code = upstream.close_code or 0
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect, OSError):
+            await ws.close(code=code if 4000 <= code < 5000 else 1000 if code == 1000 else 1011)
 
 
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")

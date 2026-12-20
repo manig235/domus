@@ -49,7 +49,7 @@ def main():
         "LICENSE", "MANIFEST.in", "PYPI.md", "README.md", "SECURITY.md", "_build.py", "pyproject.toml", "uv.lock",
         "tests/check_chat.py", "tests/check_feedback.py", "tests/check_packaging.py",
         "tests/check_coach_model.py", "tests/check_coach_flow.py",
-        "tests/check_profiles.py", "tests/check_release.py", "tests/check_windows.py",
+        "tests/check_profiles.py", "tests/check_release.py", "tests/check_windows.py", "tests/check_linux_proxy.py",
         "windows/wm.cmd", "windows/wm.py",
         "docs/desktop.png", "docs/phone.png", "docs/setup.png",
     }

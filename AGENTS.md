@@ -31,6 +31,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 - The version lives only in `WINDOWS_VERSION` in `server.py`; `windows/build.ps1` passes it to Inno Setup. Bump it before a release.
 - Build: `gh workflow run windows.yml --ref <branch>`, download the `Domus-Windows` artifact, then `gh release create v<version> --prerelease --target <full sha>` with the exe, ZIP and SHA256SUMS. Point the README download links at the new tag. Copy `Domus-Setup.exe` to `~/shared`.
 - Native Windows Domus shows an update notice from the GitHub releases list (not `/releases/latest`: every Windows release is a pre-release).
+- **Linux server in the Windows app** (user decision 2026-12-20: one sidebar, both PCs; the PC is the top-level section, folders inside). The local server proxies `/api/linux/*` and `/ws/linux/<name>` to the one URL in `linux-server.json` (app data folder), as a server-side client: no browser Origin/Cookie forwarded, no redirects followed, Linux auth is this PC's Tailscale identity. In the page, Linux sessions are `linux:<name>`, folders `linux:<cwd>`, past items carry `pc: "linux"`; `api()` rewrites `/api/sessions/linux%3A…`. Linux files open over `\\<Windows share>\home`. Linux SSE notifications are not bridged.
 
 ## Design and product decisions
 
