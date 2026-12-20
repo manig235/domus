@@ -569,7 +569,7 @@ with tempfile.TemporaryDirectory() as tmp:
             exe.touch()
             with patch.dict(os.environ, {"LOCALAPPDATA":str(root)}):
                 assert server.open_sumatra(request, "test.pdf", session="a") == {"opened": True}
-                launch.assert_called_once_with([str(exe),str(root / "test.pdf")],cwd=exe.parent)
+                launch.assert_called_once_with([str(exe),str((root / "test.pdf").resolve())],cwd=exe.parent)
             for scope, filename in [({}, "test.pdf"), (request.scope, "notes.sty")]:
                 try:
                     server.open_sumatra(SimpleNamespace(scope=scope), filename, session="a")
