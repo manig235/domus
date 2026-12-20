@@ -15,7 +15,7 @@ async function check(browser, mobile) {
     const url = new URL(route.request().url());
     if (url.hostname !== "domus.test") return route.abort();
     if (url.pathname.startsWith("/api/")) return route.fulfill({json:{
-      sessions: ["first", "other"].map(name => ({ name, agent:"codex", path:"~/project", activity:1 })),
+      sessions: ["first", "other"].map(name => ({ name, agent:name === "other" ? "gemini" : "codex", path:"~/project", activity:1 })),
       folders:[], accounts:[], profiles:[], items:[], same:true,
     }});
     return route.fulfill({path:path.join(__dirname, "../static", url.pathname === "/" ? "index.html" : url.pathname)});
@@ -77,6 +77,32 @@ async function check(browser, mobile) {
   await page.waitForTimeout(300);
   assert.deepEqual(await page.evaluate(() => inputs),expected);
   assert.equal(await page.evaluate(() => localStorage.getItem("draft:first")),"keep this draft");
+  const trust = selected => [
+    "Accessing workspace:", "C:\\Work\\Project <test>", "Do you trust the contents of this", "project?",
+    "Antigravity CLI requires permission to read, edit, and execute files here.",
+    (selected ? "> " : "  ") + "Yes, I trust this folder", (selected ? "  " : "> ") + "No, exit",
+    "  ↑/↓ Navigate · enter Confirm", "auto · Gemini Neon · high",
+  ].join("\r\n");
+  await page.evaluate(screen => socket.screen(screen), trust(false));
+  const approve = page.getByRole("button", {name:"Yes, I trust this folder"});
+  await approve.waitFor();
+  assert.equal(await page.locator(".approval:visible strong").innerText(), "C:\\Work\\Project <test>");
+  await send("after trust");
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => inputs), expected);
+  await approve.click();
+  await page.waitForTimeout(200);
+  expected.push(["/ws/other","\x1b[A"]);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
+  await page.evaluate(screen => socket.screen(screen), trust(true));
+  await page.waitForFunction(n => inputs.length > n, expected.length);
+  expected.push(["/ws/other","\r"]);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
+  await page.evaluate(() => socket.screen("> "));
+  await approve.waitFor({state:"hidden"});
+  await page.waitForFunction(n => inputs.length >= n + 2, expected.length);
+  expected.push(["/ws/other",paste("after trust")],["/ws/other","\r"]);
+  assert.deepEqual(await page.evaluate(() => inputs),expected);
   assert.deepEqual(errors,[]);
   console.log(mobile ? "mobile passed" : "desktop passed");
   await page.close();

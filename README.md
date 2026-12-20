@@ -12,8 +12,8 @@ from another device. Local sessions use ConPTY on Windows and tmux on Linux and 
 
 ## Windows desktop preview (x64)
 
-[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.2/Domus-Setup.exe)
-or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.2).
+[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.3/Domus-Setup.exe)
+or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.3).
 The preview is unsigned. Windows may show a publisher warning.
 
 1. Run the installer for your Windows account, or extract the entire portable ZIP and open `Domus.exe`.
@@ -147,8 +147,9 @@ Codex approval), the chat view (phone and desktop) shows each option as a button
 it off the tmux screen on each chat poll (`screen_choices` in server.py, fixtures in `tests/screens/`). A button sends
 the option's number key (single choice picks it; multi-select toggles it, ☑/☐ shown from the screen); Submit/Next moves
 to that row with ↓ and presses Enter; "Type something" moves the cursor to that row and focuses the composer, so your
-message (+ Enter) fills it in. "See options" (terminal) and Esc stay as fallbacks. Unnumbered prompts (e.g. the folder
-trust prompt) get no buttons.
+message (+ Enter) fills it in. "See options" (terminal) and Esc stay as fallbacks. For Gemini, Chat reads the live Antigravity CLI folder trust prompt
+even before the first transcript exists. Review the folder path before choosing **Yes, I trust this folder**
+or **No, exit**. If the CLI uses a different prompt format, open Terminal to review it.
 
 **Subagents.** Above a session's chat (phone and desktop), a scrollable row of bubbles shows the subagents of the
 conversation it shows: task, Running (live dot) or Done, model · effort. A bubble stays 10 minutes after its subagent
@@ -171,7 +172,8 @@ Creating a new session also uses an empty pane first, then the least recently ac
 
 Each pane keeps the current session and five previous entries. Use the back arrow or **Alt + backquote**
 to switch to the previous entry, or open the count menu to choose one. Closing or popping out the current
-entry reveals the one below it. Removing an entry from the stack leaves its live session running.
+entry reveals the one below it. To clear background entries, click the count, check the entries and choose
+**Remove**. The current pane stays open and the removed sessions keep running.
 The browser remembers the stacks, drafts and Chat or Terminal view across reloads.
 
 Reducing the pane count combines stacks and keeps the focused session visible. Expanding restores the

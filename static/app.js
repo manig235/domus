@@ -858,6 +858,7 @@ class Sess {
     if (this.ws) { const old = this.ws; this.ws = null; old.close(); }
     this.want = true;
     this.parsed = false;
+    this.clearTrust();
     // Chat also needs a parsed screen: the socket opens before the CLI accepts input.
     this.initTerm();
     this.fitNow();
@@ -882,6 +883,7 @@ class Sess {
         this.term.write(new Uint8Array(e.data), () => {
           if (this.ws !== sock) return;
           this.parsed = true;
+          if (this.trust || (this.mode === "chat" && agentOf(sessionInfo(name)) === "gemini")) this.updateTrust();
           if (this.prompts.length && !this.promptTimer) this.flushPrompts();
         });
         return;
@@ -892,6 +894,7 @@ class Sess {
     sock.onclose = async (e) => {
       if (this.ws !== sock) return;
       this.ws = null;
+      this.clearTrust();
       if (!this.want || this.name !== name) return;
       if (e.code === 4404 || e.code === 4000) {
         await loadSessions();
@@ -906,6 +909,7 @@ class Sess {
   }
 
   disconnect() {
+    this.clearTrust();
     this.restorePrompts();
     this.want = false;
     clearTimeout(this.retryTimer);
@@ -974,7 +978,7 @@ class Sess {
   }
 
   promptReady() {
-    if (!this.parsed) return false;
+    if (!this.parsed || this.trust || this.trustAction) return false;
     const term = this.term, buf = term.buffer.active;
     const lines = [];
     for (let i = term.rows - 1; i >= 0 && lines.length < 8; i--) {
@@ -1007,7 +1011,7 @@ class Sess {
       return;
     }
     this.setStatus(null);
-    const { text, steer } = this.prompts[0];
+    const { text, steer, withEnter } = this.prompts[0];
     this.sendInput(`\x1b[200~${text}\x1b[201~`);
     // Keep the paste, Enter and optional steer together even with rapid submissions.
     this.promptTimer = setTimeout(() => {
@@ -1016,7 +1020,12 @@ class Sess {
         toast("Connection changed after paste. Check Terminal before resending.", "cautionary");
         return;
       }
-      this.sendInput("\r");
+      if (this.trust) {
+        this.restorePrompts();
+        this.setStatus(null);
+        return;
+      }
+      if (withEnter) this.sendInput("\r");
       this.prompts.shift();
       this.saveDraft();
       this.promptTimer = setTimeout(() => {
@@ -1040,9 +1049,10 @@ class Sess {
       text += (text && !/\s$/.test(text) ? " " : "") + this.uploads.map((u) => u.path + " ").join("");
       this.clearUploads();
     }
-    const queued = this.mode === "chat" && withEnter && text;
+    if (this.mode === "chat" && this.trust && !text) return;
+    const queued = this.mode === "chat" && text && (withEnter || this.trust);
     if (text) {
-      if (queued) this.prompts.push({ text, steer });
+      if (queued) this.prompts.push({ text, steer, withEnter });
       else this.sendInput(`\x1b[200~${text}\x1b[201~`);
       c.value = "";
       this.grow();
@@ -1116,12 +1126,89 @@ class Sess {
     buzz();
   }
 
+  // Gemini asks for trust before creating a transcript. Use xterm's current
+  // screen on both tmux and ConPTY, including wrapped lines and cursor redraws.
+  trustScreen() {
+    if (!this.parsed || this.ws?.readyState !== WebSocket.OPEN || agentOf(sessionInfo(this.name)) !== "gemini") return null;
+    const buf = this.term.buffer.active, lines = [];
+    for (let i = this.term.rows - 1; i >= 0; i--) {
+      const line = buf.getLine(buf.baseY + i)?.translateToString(true).trim();
+      if (line) lines.unshift(line);
+      if (lines.length === 4 && !/enter\s+(?:to\s+)?confirm/i.test(lines.join(" "))) return null;
+      if (/^Accessing workspace:/i.test(line)) break;
+    }
+    const screen = lines.join(" ");
+    const workspace = screen.match(/^Accessing workspace:\s+(.+?)\s+Do you trust the contents of this project\?/i);
+    const choices = screen.match(/([>❯›]?)\s*Yes, I trust this folder\s+([>❯›]?)\s*No, exit\s+.*?Navigate\s+·\s+enter (?:to )?Confirm\b/i);
+    if (!workspace || !choices || !!choices[1] === !!choices[2]) return null;
+    return { folder: workspace[1], cursor: choices[1] ? "yes" : "no" };
+  }
+
+  clearTrust() {
+    this.trustAction = null;
+    if (!this.trust) return;
+    this.trust = null;
+    this.el.chat.classList.remove("trust-open");
+    this.el.foot.replaceChildren();
+  }
+
+  updateTrust() {
+    const screen = this.trustScreen();
+    if (!screen) { this.clearTrust(); return; }
+    if (this.trust?.folder === screen.folder) return;
+    this.clearTrust();
+    this.trust = screen;
+    this.el.chat.classList.add("trust-open");
+    this.el.foot.innerHTML = `<div class="approval" role="group" aria-label="Gemini folder trust">
+      <div class="t-label1">Gemini · Do you trust this folder?</div>
+      <p><strong dir="auto">${esc(screen.folder)}</strong></p>
+      <p>Antigravity CLI requires permission to read, edit, and execute files here.</p>
+      <div class="opts"><button class="key opt" data-trust="yes">Yes, I trust this folder</button>
+      <button class="key opt" data-trust="no">No, exit</button></div>
+      <button class="key" data-view="term">Open Terminal</button></div>`;
+    this.el.chat.scrollTop = this.el.chat.scrollHeight;
+  }
+
+  async answerTrust(choice) {
+    const sock = this.ws, card = this.trust;
+    if (!card || this.trustAction) return;
+    this.trustAction = card;
+    const buttons = this.el.foot.querySelectorAll("[data-trust]");
+    buttons.forEach(b => b.disabled = true);
+    try {
+      // Confirm only after the CLI itself shows the requested row selected.
+      for (let i = 0; i < 50; i++) {
+        if (this.ws !== sock || this.trustAction !== card || this.mode !== "chat") return;
+        const screen = this.trustScreen();
+        if (!screen || screen.folder !== card.folder) return;
+        if (screen.cursor === choice) {
+          if (choice === "no" && this.prompts.length) {
+            this.restorePrompts();
+            this.setStatus(null);
+          }
+          this.sendInput("\r");
+          await new Promise(resolve => setTimeout(resolve, 500));
+          return;
+        }
+        if (!i) this.sendInput(choice === "yes" ? "\x1b[A" : "\x1b[B");
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+      toast("Gemini did not change selection. Check Terminal.", "cautionary");
+    } finally {
+      if (this.trustAction === card) {
+        this.trustAction = null;
+        buttons.forEach(b => b.disabled = false);
+      }
+    }
+  }
+
   bindChat() {
     this.el.foot.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b) return;
       buzz();
-      if (b.dataset.view) this.hooks.view?.(b.dataset.view);
+      if (b.dataset.trust) this.answerTrust(b.dataset.trust);
+      else if (b.dataset.view) this.hooks.view?.(b.dataset.view);
       else if (b.dataset.send) this.sendInput(b.dataset.send);
       else if (b.dataset.keys) {
         // arrow steps are spaced like the key bar's sendKeys; then re-read the prompt from the screen
@@ -1198,6 +1285,8 @@ class Sess {
   }
 
   renderFoot(status, ch) {
+    this.updateTrust();
+    if (this.trust) return;
     const st = status && status.state;
     let html = "";
     if (ch && ch.options && ch.options.length) html = choicesHTML(ch);
@@ -2302,7 +2391,7 @@ function buildDesk() {
       <header class="pane-head">
         <div class="pane-stack" hidden>
           <button type="button" data-back>${I.back}</button>
-          <label><span></span><select aria-label="Session stack for pane ${i + 1}"></select></label>
+          <button type="button" data-stack aria-haspopup="dialog" aria-label="Session stack for pane ${i + 1}"><span></span></button>
         </div>
         <div class="pane-title"><span class="pane-name"></span><button type="button" class="icon-btn" data-rename aria-label="Rename" title="Rename">${I.edit}</button><span class="pane-tags"></span></div>
         <div class="pane-actions">
@@ -2350,7 +2439,7 @@ function buildDesk() {
       p.stack = sv.stack.slice(0, 4 * STACK_DEPTH - 1).map((x) => savedEntry(x, i)).filter(Boolean);
     }
     q("[data-back]").addEventListener("click", () => recallPane(p, 0));
-    q(".pane-stack select").addEventListener("change", (e) => recallPane(p, Number(e.target.value)));
+    q("[data-stack]").addEventListener("click", (e) => openStack(p, e.currentTarget));
     p.s.loadDraft();
     q("[data-go]").addEventListener("click", () => { p.s.sendCompose(true); p.s.el.compose.focus(); });
     q(".seg").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) setPaneMode(p, b.dataset.mode); });
@@ -2441,6 +2530,51 @@ function popOut(p) {
     return;
   }
   assignPane(p, null);
+}
+
+const entryLabel = (x) => x.name || x.past.title || x.past.id;
+
+function openStack(p, anchor) {
+  // Keep references, not indices: a background session can end while the list is open.
+  const entries = [...p.stack];
+  const dialog = document.createElement("dialog");
+  dialog.className = "stack-menu";
+  dialog.setAttribute("aria-label", "Previous sessions");
+  dialog.innerHTML = `<header><strong>Previous sessions</strong>
+    <button class="icon-btn" aria-label="Close stack menu" data-dismiss>${I.close}</button></header>
+    <div class="stack-list">${entries.map((entry, i) => {
+      const label = esc(entryLabel(entry));
+      return `<div><label><input type="checkbox" value="${i}" aria-label="Select ${label}"></label>
+        <button data-recall="${i}" title="${label}"><span>${label}</span><small>${entry.mode === "term" ? "Terminal" : "Chat"}</small></button></div>`;
+    }).join("")}</div>
+    <footer><small>Sessions keep running.</small><button class="btn sm solid primary" data-remove disabled>Remove</button></footer>`;
+  const remove = $("[data-remove]", dialog);
+  const checked = () => [...dialog.querySelectorAll("input:checked")].map(box => entries[box.value]);
+  dialog.onchange = () => {
+    const count = checked().length;
+    remove.disabled = !count;
+    remove.textContent = count ? `Remove (${count})` : "Remove";
+  };
+  dialog.onclick = e => {
+    if (e.target === dialog || e.target.closest("[data-dismiss]")) return dialog.close();
+    const row = e.target.closest("[data-recall]");
+    if (row) {
+      dialog.close();
+      recallPane(p, p.stack.indexOf(entries[row.dataset.recall]));
+    } else if (e.target.closest("[data-remove]")) {
+      const selected = new Set(checked());
+      p.stack = p.stack.filter(entry => !selected.has(entry));
+      dialog.close();
+      saveLayout();
+      renderPaneHead(p);
+    }
+  };
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+  const rect = anchor.getBoundingClientRect();
+  dialog.style.left = Math.max(8, Math.min(rect.left, innerWidth - dialog.offsetWidth - 8)) + "px";
+  dialog.style.top = Math.max(8, Math.min(rect.bottom + 5, innerHeight - dialog.offsetHeight - 8)) + "px";
 }
 
 function recallPane(p, index) {
@@ -2635,17 +2769,12 @@ function renderPaneHead(p) {
   const close = $("[data-x]", p.root);
   close.title = p.stack.length ? "Close and show previous session" : "Close pane (the session keeps running)";
   if (p.stack.length) {
-    stack.title = "Choose a previous session";
-    const labels = p.stack.map((x) => x.name || x.past.title || x.past.id);
+    const previous = entryLabel(p.stack[0]);
     const back = $("[data-back]", stack);
-    back.title = `Previous · ${labels[0]} (Alt+Backquote)`;
-    back.setAttribute("aria-label", `Back to ${labels[0]}`);
+    back.title = `Previous · ${previous} (Alt+Backquote)`;
+    back.setAttribute("aria-label", `Back to ${previous}`);
+    $("[data-stack]", stack).title = "Switch or remove previous sessions";
     $("span", stack).textContent = p.stack.length + 1;
-    const select = $("select", stack);
-    const html = '<option disabled selected>Previous sessions</option>' +
-      labels.map((label, i) => `<option value="${i}">${esc(label)} · ${p.stack[i].mode === "term" ? "Terminal" : "Chat"}</option>`).join("");
-    if (html !== p.stackHTML) { select.innerHTML = html; p.stackHTML = html; }
-    if (select.selectedIndex !== 0) select.selectedIndex = 0;
   }
   const name = p.s.name, past = p.s.past, s = sessionInfo(name), agent = past ? past.agent : agentOf(s);
   $(".pane-name", p.root).textContent = name || (past && (past.title || "Past conversation")) || `Pane ${p.i + 1}`;
