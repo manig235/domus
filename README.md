@@ -12,8 +12,8 @@ from another device. Local sessions use ConPTY on Windows and tmux on Linux and 
 
 ## Windows desktop preview (x64)
 
-[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.5/Domus-Setup.exe)
-or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.5).
+[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.6/Domus-Setup.exe)
+or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.6).
 The preview is unsigned. Windows may show a publisher warning.
 
 1. Run the installer for your Windows account, or extract the entire portable ZIP and open `Domus.exe`.
