@@ -3425,6 +3425,11 @@ async function openProjectFolder(cwd) {
     return;
   }
   const relative = cwd === "~" ? "." : cwd.slice(2);
+  // No helper needed: copy the Samba path on the host serving this page (the Tailscale name) for Explorer's address bar.
+  const unc = `\\\\${location.hostname}\\home` + (relative === "." ? "" : "\\" + relative.replaceAll("/", "\\"));
+  navigator.clipboard?.writeText(unc).then(
+    () => toast(`Copied ${unc} — paste it in File Explorer's address bar (Win+E, Ctrl+L, Ctrl+V)`, "positive", 6000),
+    () => {});
   const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(relative)))
     .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
   location.href = "domus-folder://open/" + encoded;
