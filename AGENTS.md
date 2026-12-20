@@ -26,6 +26,12 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 2. If server or web code changed, run `systemctl --user restart mobile-cc`.
 3. Commit and push.
 
+## Windows release
+
+- The version lives only in `WINDOWS_VERSION` in `server.py`; `windows/build.ps1` passes it to Inno Setup. Bump it before a release.
+- Build: `gh workflow run windows.yml --ref <branch>`, download the `Domus-Windows` artifact, then `gh release create v<version> --prerelease --target <full sha>` with the exe, ZIP and SHA256SUMS. Point the README download links at the new tag. Copy `Domus-Setup.exe` to `~/shared`.
+- Native Windows Domus shows an update notice from the GitHub releases list (not `/releases/latest`: every Windows release is a pre-release).
+
 ## Design and product decisions
 
 - **UI:** follow Wanted Montage (montage.wanted.co.kr/docs/components; token values are in github wanteddev/montage-web, packages/theme). The user named it as the design baseline.
