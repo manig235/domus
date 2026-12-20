@@ -29,7 +29,18 @@ jobs:
           if (-not $install.WaitForExit(300000)) { throw "Installer timed out" }
           if ($install.ExitCode) { throw "Installer failed" }
           Write-Host "Installed; running the self-test"
-          $test = Start-Process "$dir\Domus.exe" -ArgumentList '--self-test' -Wait -PassThru
+          $test = Start-Process "$dir\Domus.exe" -ArgumentList '--self-test' -PassThru
+          if (-not $test.WaitForExit(180000)) {
+            # A windowed app that hangs usually shows a dialog nobody can click on CI: print what it says.
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+            $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $test.Id)
+            foreach ($w in [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $cond)) {
+              foreach ($e in @($w) + @($w.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition))) { Write-Host "UI:" $e.Current.Name }
+            }
+            Get-Content domus-test-error.txt -ErrorAction Continue
+            Stop-Process -Id $test.Id -Force
+            throw "Installed app self-test hung"
+          }
           if ($test.ExitCode) {
             Get-Content domus-test-error.txt -ErrorAction Continue
             throw "Installed app failed"
