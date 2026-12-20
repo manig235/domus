@@ -61,6 +61,6 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 ## Project folders and Transcript
 
 - A project name is a display label shared by devices on the same host. The folder path remains the stable key for sessions, histories, and Explorer links.
-- A browser cannot open Explorer by itself, so clicking a folder always copies `\\<share host>\home\<folder>`; the share host is the sidebar "Windows share" setting (per browser), default the page host. Why: this user reaches Samba by Tailscale IP, and Windows keys saved logins by server name and also tries the optional `domus-folder` helper. Why: the user did not want to install an app on every PC.
+- A browser cannot open Explorer by itself, so clicking a folder copies `\\<share host>\home\<folder>` and also tries the optional `domus-folder` helper. The share host is the sidebar "Windows share" setting (per browser), defaulting to the page host. Why: the user did not want to install an app on every PC, and reaches Samba by Tailscale IP (Windows keys saved logins by server name).
 - The Windows browser helper accepts relative folders only. The server and home share belong to local setup, never to the incoming link.
 - Transcript is the concise conversation view. Prefer the provider's phase or tool metadata to guessing from prose, because a genuine answer may sound like a progress update.
