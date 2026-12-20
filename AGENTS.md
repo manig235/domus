@@ -64,6 +64,8 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 
 ## Pitfalls
 
+- **Windows build folder (fixed 2026-12-20):** never stage the package in `build/domus`. PyInstaller works in `build/Domus`, which is the same folder on case-insensitive Windows, and `--clean` wiped the code. The frozen app then showed an import-error dialog that hung CI. `build.ps1` uses `src-build/`.
+
 - **Other field wiped (fixed 2026-12-20):** `renderFoot` compared raw `innerHTML`. `esc()`'s `&#39;` never round-trips, so any prompt with an apostrophe re-rendered the choice card on every poll and wiped the Other field mid-typing. Compare serialized forms instead.
 - **Dead sockets:** `send()` drops input silently when the WebSocket isn't open, which is common on the phone after sleep. Keep the user's text instead of clearing the box.
 - **Taildrop:** it needs sudo, because no operator is set.
