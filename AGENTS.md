@@ -1,4 +1,4 @@
-# Domus (mobile-cc)
+# Domus
 
 Domus is a FastAPI + xterm.js PWA for starting and attaching to tmux sessions that run Claude Code, Codex and Antigravity. It is used from the user's Android phone (as a WebView APK) and from a Windows desktop app.
 
@@ -12,7 +12,7 @@ Grep each diff for these before you push.
 
 ## How it runs
 
-- **Service:** the systemd user service `mobile-cc`, which runs `.venv/bin/python server.py` from this checkout on 127.0.0.1:8420. It is published over Tailscale with `tailscale serve`.
+- **Service:** the systemd user service `domus`, which runs `.venv/bin/python server.py` from this checkout on 127.0.0.1:8420. It is published over Tailscale with `tailscale serve`.
 - **Sessions:** new sessions launch through `cswap run`, because the user switches between several Claude accounts with claude-swap. That is also why Claude Code Remote Control was rejected.
 - **Running the tests:**
   - `.cjs` tests need Playwright. Run them with `NODE_PATH=/home/manig/etl-android/desktop/ui/node_modules node tests/<name>.cjs`.
@@ -23,7 +23,7 @@ Grep each diff for these before you push.
 After a change, finish the whole loop without asking. Why: the user once had to ask separately for the push and the APK.
 
 1. If Android code changed, run `android/build.sh`. It copies the APK to `~/shared`.
-2. If server or web code changed, run `systemctl --user restart mobile-cc`.
+2. If server or web code changed, run `systemctl --user restart domus`.
 3. Commit and push.
 
 ## Windows release

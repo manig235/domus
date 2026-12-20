@@ -3681,7 +3681,7 @@ function onDeskEvent(ev) {
   }
   if (localStorage.getItem("winNotify") === "1" && !document.hasFocus() && window.Notification && Notification.permission === "granted") {
     try {
-      const n = new Notification(`${ev.session}: ${what}`, { body: ev.message || "", tag: `mobile-cc-${ev.session}`, silent: true });
+      const n = new Notification(`${ev.session}: ${what}`, { body: ev.message || "", tag: `domus-${ev.session}`, silent: true });
       n.onclick = () => { window.focus(); place(ev.session); n.close(); };
     } catch { /* not allowed here */ }
   }

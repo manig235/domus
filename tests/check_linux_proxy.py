@@ -110,7 +110,7 @@ async def echo(request: Request, rest: str):
         raise HTTPException(404, "No such session.")
     seen.append({"path": rest, "query": request.url.query, "method": request.method, "body": await request.body(),
                  "headers": {k.lower(): v for k, v in request.headers.items()}})
-    return {"sessions": [{"name": "work", "path": "~/mobile-cc"}], "rest": rest}
+    return {"sessions": [{"name": "work", "path": "~/domus"}], "rest": rest}
 
 
 @up.websocket("/ws/{name}")
@@ -228,7 +228,7 @@ with patch.object(server, "WINDOWS", True), patch.object(server, "LINUX_FILE", L
 
     # ---- an API call: method, query, body and content type go through; the browser's cookie and origin don't
     status, data, _ = request(LOCAL, "/api/linux/sessions/work/rename?x=1&y=%2F", "POST", b'{"name":"new"}',
-                              Cookie="mobile_cc_session=secret", Origin=f"http://127.0.0.1:{LOCAL}", **ct)
+                              Cookie="domus_session=secret", Origin=f"http://127.0.0.1:{LOCAL}", **ct)
     assert status == 200 and json.loads(data)["rest"] == "sessions/work/rename", data
     got = seen.pop()
     assert got["method"] == "POST" and got["query"] == "x=1&y=%2F" and got["body"] == b'{"name":"new"}'
@@ -363,7 +363,7 @@ with patch.object(server, "WINDOWS", True), patch.object(server, "LINUX_FILE", L
         assert "tunnel" not in server._linux and server.linux_state() is None
 
     # ---- Linux files over the Windows share
-    assert server.share_path("srv.example", "mobile-cc/a.pdf") == "\\\\srv.example\\home\\mobile-cc\\a.pdf"
+    assert server.share_path("srv.example", "domus/a.pdf") == "\\\\srv.example\\home\\domus\\a.pdf"
     for host, rel in [("srv", "../x"), ("srv", "/etc/x"), ("srv", "a\\b"), ("srv", "c:x"), ("bad host", "x"), ("", "x")]:
         try:
             server.share_path(host, rel)

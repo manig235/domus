@@ -1,4 +1,4 @@
-package kr.manig.mobilecc;
+package kr.manig.domus;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -23,7 +23,7 @@ import java.net.URL;
 public class NotifyService extends Service {
     static final String CH_STATUS = "status";
     static final String CH_ALERT = "alerts";
-    static final String ACTION_STOP = "kr.manig.mobilecc.STOP";
+    static final String ACTION_STOP = "kr.manig.domus.STOP";
     static final int ID_STATUS = 1;
 
     /** True while MainActivity is on screen: skip alerts you'd see anyway. */

@@ -52,13 +52,13 @@ else:
 HOME = Path.home()
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
-INBOX = Path(os.environ.get("MOBILE_CC_INBOX", HOME / "inbox")).expanduser()
-SHARED = Path(os.environ.get("MOBILE_CC_SHARED", HOME / "shared")).expanduser().resolve()
-HOST = os.environ.get("MOBILE_CC_HOST", "127.0.0.1")
-PORT = int(os.environ.get("MOBILE_CC_PORT", "8420"))
+INBOX = Path(os.environ.get("DOMUS_INBOX", HOME / "inbox")).expanduser()
+SHARED = Path(os.environ.get("DOMUS_SHARED", HOME / "shared")).expanduser().resolve()
+HOST = os.environ.get("DOMUS_HOST", "127.0.0.1")
+PORT = int(os.environ.get("DOMUS_PORT", "8420"))
 MAX_UPLOAD = 25 * 1024 * 1024
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-PROFILE_ROOT = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share").expanduser() / "mobile-cc/profiles"
+PROFILE_ROOT = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share").expanduser() / "domus/profiles"
 PROFILE_ID_RE = re.compile(r"[0-9a-f]{16}")
 PROFILE_AGENTS = ("codex", "gemini")
 
@@ -84,6 +84,16 @@ async def lifespan(_app):
     if WINDOWS:
         for pane in native.sessions():
             await asyncio.to_thread(native.stop, pane["name"])
+
+
+def migrate_old_dirs():
+    """Move data saved before the mobile-cc -> domus rename. Never deletes; skips a folder once the new one exists."""
+    state = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state").expanduser()
+    for base in (PROFILE_ROOT.parent.parent, TRANSCRIPTS_FILE.parent.parent, state):
+        old, new = base / "mobile-cc", base / "domus"  # the app's old name, kept only for this migration
+        if old.is_dir() and not new.exists():
+            with contextlib.suppress(OSError):
+                old.rename(new)
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -1109,7 +1119,7 @@ def api_text(name: str, since: str = "", lines: int = 1500):
 # Claude Code's transcript JSONL, turned into chat bubbles. The hook tells us which file
 # belongs to which tmux session; failing that, the newest transcript for the pane's folder.
 
-TRANSCRIPTS_FILE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "mobile-cc" / "transcripts.json"
+TRANSCRIPTS_FILE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "domus" / "transcripts.json"
 PROJECTS = HOME / ".claude" / "projects"
 CODEX_SESSIONS = HOME / ".codex" / "sessions"
 AGY_DIR = HOME / ".gemini" / "antigravity-cli"
@@ -2557,6 +2567,15 @@ def share_path(host: str, rel: str) -> str:
 
 
 @app.post("/api/projects/explorer")
+def allow_foreground() -> None:
+    """Let the next window we open come to the front. Windows blocks background processes from taking focus, so a
+    launched Explorer/SumatraPDF/console opened behind Domus. Works because Domus owns the foreground (the user just clicked)."""
+    if WINDOWS:
+        with contextlib.suppress(OSError, AttributeError):
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY: Explorer reuses its own running process
+
+
 def open_explorer(request: Request, body: ExplorerFolder):
     if not WINDOWS or not request.scope.get(LOCAL_ACCESS):
         raise HTTPException(403, "Explorer requires the local Windows app.")
@@ -2573,6 +2592,7 @@ def open_explorer(request: Request, body: ExplorerFolder):
         if not folder.is_dir() or not re.fullmatch(r"[A-Za-z]:", folder.drive):
             raise HTTPException(404, "Local project folder not found.")
     try:
+        allow_foreground()
         subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), str(folder)])
     except OSError as exc:
         raise HTTPException(400, "Could not open File Explorer.") from exc
@@ -2892,6 +2912,7 @@ def open_sumatra(request: Request, path: str, session: str = "", agent: str = ""
         exe = Path(parent) / "SumatraPDF" / "SumatraPDF.exe"
         if exe.is_absolute() and exe.is_file():
             try:
+                allow_foreground()
                 subprocess.Popen([str(exe), str(file)], cwd=exe.parent)
             except OSError as exc:
                 raise HTTPException(400, "Could not start SumatraPDF.") from exc
@@ -3649,6 +3670,7 @@ def setup_linux_key(request: Request):
     dest, port = ssh_dest(target)
     argv = [ssh, "-o", "StrictHostKeyChecking=accept-new", "-p", port, "--", dest, key_command(pub)]
     try:
+        allow_foreground()
         proc = subprocess.Popen(argv, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
     except OSError as exc:
         raise HTTPException(500, str(exc)) from exc
@@ -3747,5 +3769,6 @@ if __name__ == "__main__":
     import uvicorn
 
     if HOST not in LOOPBACK | {"localhost"}:
-        raise SystemExit("MOBILE_CC_HOST must be a loopback address.")
+        raise SystemExit("DOMUS_HOST must be a loopback address.")
+    migrate_old_dirs()
     uvicorn.run(app, host=HOST, port=PORT, proxy_headers=False, log_level="info")

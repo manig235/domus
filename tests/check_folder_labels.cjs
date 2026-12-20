@@ -32,7 +32,7 @@ async function check(browser, phone) {
       folders:[past(chats[1], 20), past(longPath, 35, 12), past(home, 40), past(home + "\\Research", 50)]
     }});
     if (p === "/api/linux/sessions") return route.fulfill({json:{
-      sessions:[live("sidebar", "~/mobile-cc", "codex", 5)]
+      sessions:[live("sidebar", "~/domus", "codex", 5)]
     }});
     if (p === "/api/linux/history") return route.fulfill({json:{
       folders:[past("~/Research", 10), past("~/a/src/docs", 20), past("/opt/b/src/docs", 30)]
@@ -56,7 +56,7 @@ async function check(browser, phone) {
   const labels = pc => list.locator(`[data-pc="${pc}"] .dg-path`).allTextContents();
   await list.locator(".dg-details").nth(8).waitFor();
   assert.deepEqual(await labels("local"), ["2026-11-06\\new-chat", "2026-10-24\\new-chat", "Paper review", "~", "Research"]);
-  assert.deepEqual(await labels("linux"), ["mobile-cc", "Research", "a/src/docs", "b/src/docs"]);
+  assert.deepEqual(await labels("linux"), ["domus", "Research", "a/src/docs", "b/src/docs"]);
   assert.ok(await list.locator(".dg-path").evaluateAll(nodes => nodes.every(el => el.scrollWidth <= el.clientWidth)),
     "The dated labels should fit alongside the folder controls");
   if (!phone) assert.equal((await page.locator(".desk-side").boundingBox()).width, 280);
@@ -91,7 +91,7 @@ async function check(browser, phone) {
   await linux.first().click();
   const explorer = page.waitForRequest(r => r.url().endsWith("/api/projects/explorer"));
   await action("Open in File Explorer").click();
-  assert.equal((await explorer).postDataJSON().cwd, "~/mobile-cc");
+  assert.equal((await explorer).postDataJSON().cwd, "~/domus");
 
   await details.click();
   await action("Name project").click();

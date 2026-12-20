@@ -9,6 +9,8 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 static class FolderLink {
+    // The browser that launched us may hand over focus; pass it on so Explorer opens in front, not behind.
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
     const string Key = @"Software\Classes\domus-folder";
     const string Title = "Domus Explorer";
 
@@ -26,6 +28,7 @@ static class FolderLink {
                 string path = @"\\" + host + @"\home";
                 if (relative != ".") path = Path.Combine(path, relative.Replace('/', Path.DirectorySeparatorChar));
                 if (!Directory.Exists(path)) throw new IOException("Folder unavailable. Check access to " + path);
+                AllowSetForegroundWindow(-1);
                 Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(
                     Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + path + "\"") {UseShellExecute = false});
             }

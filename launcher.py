@@ -32,7 +32,7 @@ def browser_id() -> str:
     # stable across restarts so the browser retains this installation's settings.
     candidate = secrets.token_hex(16)
     state_home = Path(os.environ.get("XDG_STATE_HOME") or server.HOME / ".local/state").expanduser()
-    state = state_home / "mobile-cc"
+    state = state_home / "domus"
     path = state / "browser-id"
     try:
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -55,10 +55,10 @@ def browser_id() -> str:
 class LocalAccess:
     def __init__(self, app, port):
         self.app = app
-        hostname = f"mobile-cc-{browser_id()}-{port}.localhost"
+        hostname = f"domus-{browser_id()}-{port}.localhost"
         self.host = hostname if port == 80 else f"{hostname}:{port}"
         self.origin = f"http://{self.host}"
-        self.cookie = "mobile_cc_session"
+        self.cookie = "domus_session"
         self.key = secrets.token_urlsafe(32)
         self.session = secrets.token_urlsafe(32)
 
@@ -145,10 +145,11 @@ def main():
             parser.error("Provide a valid destination and install OpenSSH")
         raise SystemExit(subprocess.call([
             ssh, "-t", "-a", "-x", "-S", "none", "-o", "ExitOnForwardFailure=yes", "-L", f"{address}:{address}",
-            "--", args.ssh, f'PATH="$HOME/.local/bin:$PATH" exec mobile-cc --no-browser --port {args.port}'
+            "--", args.ssh, f'PATH="$HOME/.local/bin:$PATH" exec domus --no-browser --port {args.port}'
         ]))
     if not shutil.which(server.TMUX):
         parser.error("Install tmux first (brew install tmux or sudo apt install tmux)")
+    server.migrate_old_dirs()
     access = LocalAccess(server.app, args.port)
 
     class BrowserServer(uvicorn.Server):

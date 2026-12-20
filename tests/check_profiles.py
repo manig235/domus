@@ -14,7 +14,7 @@ import server  # noqa: E402
 
 class Profiles(unittest.TestCase):
     def setUp(self):
-        temp = self.enterContext(tempfile.TemporaryDirectory(prefix="mobile cc "))
+        temp = self.enterContext(tempfile.TemporaryDirectory(prefix="domus data "))
         self.root = Path(temp)
         self.enterContext(patch.object(server, "PROFILE_ROOT", self.root / "profiles"))
         self.tmux = self.enterContext(patch.object(server, "tmux"))

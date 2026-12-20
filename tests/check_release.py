@@ -14,11 +14,23 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from unittest.mock import patch
 
-from mobile_cc import launcher, server
+from domus import launcher, server
 
 assert server.agent_command("auto", "claude", "opus", "id", native=True) == "claude --model opus --resume id"
 with patch.object(server, "CSWAP", "/missing/cswap"):
     assert server.cswap_accounts() == []
+
+with tempfile.TemporaryDirectory() as home:
+    cache, data, state = (Path(home) / d for d in ("cache", "data", "state"))
+    (cache / "mobile-cc").mkdir(parents=True)
+    (cache / "mobile-cc/titles.json").write_text("{}")
+    (data / "mobile-cc").mkdir(parents=True)
+    (data / "domus").mkdir()  # already migrated: the old folder must stay untouched
+    with patch.object(server, "TRANSCRIPTS_FILE", cache / "domus/transcripts.json"), \
+         patch.object(server, "PROFILE_ROOT", data / "domus/profiles"), patch.dict(os.environ, XDG_STATE_HOME=str(state)):
+        server.migrate_old_dirs()
+    assert (cache / "domus/titles.json").read_text() == "{}" and not (cache / "mobile-cc").exists()
+    assert (data / "mobile-cc").is_dir() and not state.exists()
 
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
@@ -28,8 +40,9 @@ with socket.socket() as sock:
 @contextmanager
 def running(state):
     command = ["domus", "--no-browser", "--port", str(port)]
-    env = {**os.environ, "XDG_STATE_HOME": state, "MOBILE_CC_SHARED": state + "/shared",
-           "MOBILE_CC_INBOX": state + "/inbox"}
+    env = {**os.environ, "XDG_STATE_HOME": state, "XDG_CACHE_HOME": state + "/cache",
+           "XDG_DATA_HOME": state + "/data", "DOMUS_SHARED": state + "/shared",
+           "DOMUS_INBOX": state + "/inbox"}
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=env) as proc:
         try:
             line = proc.stdout.readline().strip()
@@ -61,7 +74,7 @@ with tempfile.TemporaryDirectory() as state:
     with running(state) as link:
         host = link.netloc
         origin = f"http://{host}"
-        assert re.fullmatch(rf"mobile-cc-[0-9a-f]{{32}}-{port}\.localhost:{port}", host)
+        assert re.fullmatch(rf"domus-[0-9a-f]{{32}}-{port}\.localhost:{port}", host)
         assert link.scheme == "http" and link.path == "/login" and link.fragment
         assert request(host, link.path)[0] == 200
         assert request(host, "/api/setup")[0] == 403
@@ -95,13 +108,13 @@ with tempfile.TemporaryDirectory() as state:
         assert restarted.netloc == host and restarted.fragment != link.fragment
         assert request(host, "/api/setup", **auth)[0] == 403
         assert request(host, link.path, "POST", Authorization=bearer)[0] == 403
-    assert (Path(state) / "mobile-cc/browser-id").stat().st_mode & 0o777 == 0o600
+    assert (Path(state) / "domus/browser-id").stat().st_mode & 0o777 == 0o600
 
 doctor = subprocess.run(["domus", "doctor"], check=True, capture_output=True, text=True)
-assert subprocess.check_output(["mobile-cc", "doctor"], text=True) == doctor.stdout
+assert subprocess.check_output(["domus", "doctor"], text=True) == doctor.stdout
 assert all(f"{name:7} {path or 'missing'}" in doctor.stdout for name, path in server.tool_paths().items())
 output = StringIO()
-with patch.object(sys, "argv", ["mobile-cc", "doctor"]), patch.object(server, "TMUX", "/missing/tmux"), redirect_stdout(output):
+with patch.object(sys, "argv", ["domus", "doctor"]), patch.object(server, "TMUX", "/missing/tmux"), redirect_stdout(output):
     try:
         launcher.main()
     except SystemExit as exc:

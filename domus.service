@@ -3,10 +3,10 @@ Description=Domus: coding agents and tmux sessions via Tailscale
 After=network-online.target
 
 [Service]
-WorkingDirectory=%h/mobile-cc
+WorkingDirectory=%h/domus
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=LANG=en_US.UTF-8
-ExecStart=%h/mobile-cc/.venv/bin/python server.py
+ExecStart=%h/domus/.venv/bin/python server.py
 Restart=on-failure
 RestartSec=2
 # tmux servers started by this service must survive restarts/stops of the service

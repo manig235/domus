@@ -25,6 +25,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 class DomusPdf {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
     [STAThread]
     static void Main(string[] args) {
         if (args.Length != 1 || args[0].Length > 8192) return;
@@ -40,9 +41,13 @@ class DomusPdf {
                     || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return;
             }
             string file = Path.Combine(@"__ROOT__", relative.Replace('/', Path.DirectorySeparatorChar));
-            if (MessageBox.Show("Open in SumatraPDF?\n\n" + file, "Domus", MessageBoxButtons.YesNo,
-                                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            DialogResult answer;
+            using (var owner = new Form { TopMost = true })  // otherwise the question can open behind the browser
+                answer = MessageBox.Show(owner, "Open in SumatraPDF?\n\n" + file, "Domus", MessageBoxButtons.YesNo,
+                                         MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) return;
             if (!File.Exists(file)) throw new IOException("PDF unavailable. Check the home share.");
+            AllowSetForegroundWindow(-1);
             Process.Start(new ProcessStartInfo(@"__VIEWER__", "\"" + file + "\"") { UseShellExecute = false });
         } catch (Exception ex) { MessageBox.Show(ex.Message, "Domus"); }
     }

@@ -29,17 +29,16 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project.scripts]
-domus = "mobile_cc.launcher:main"
-mobile-cc = "mobile_cc.launcher:main"
+domus = "domus.launcher:main"
 
 [tool.setuptools]
-packages = ["mobile_cc"]
-package-dir = {mobile_cc = "."}
+packages = ["domus"]
+package-dir = {domus = "."}
 include-package-data = false
 cmdclass = {build_py = "_build.BuildPython"}
 
 [tool.setuptools.package-data]
-mobile_cc = [
+domus = [
     "static/app.css",
     "static/app.js",
     "static/icon-192.png",

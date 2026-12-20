@@ -1,4 +1,4 @@
-package kr.manig.mobilecc;
+package kr.manig.domus;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

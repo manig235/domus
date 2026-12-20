@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code / Gemini CLI hook -> mobile-cc /api/notify.
+"""Claude Code / Gemini CLI hook -> Domus /api/notify.
 
 Stop, AfterAgent / Notification(permission) -> phone notification + dashboard status;
 UserPromptSubmit, PostToolUse, BeforeAgent -> dashboard "running" only (no notification).
@@ -13,7 +13,7 @@ import subprocess
 import sys
 import urllib.request
 
-PORT = os.environ.get("MOBILE_CC_PORT", "8420")
+PORT = os.environ.get("DOMUS_PORT", "8420")
 
 
 def last_assistant_text(path: str) -> str:

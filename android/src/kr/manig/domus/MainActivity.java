@@ -1,4 +1,4 @@
-package kr.manig.mobilecc;
+package kr.manig.domus;
 
 import android.app.Activity;
 import android.app.DownloadManager;

@@ -77,14 +77,15 @@ Use `--no-browser` to print the private link only. Opening that link grants term
 access as your operating system user until the server stops. Keep it private.
 Ctrl+C stops the web server. Existing tmux sessions stay on the machine.
 
-### Upgrading from mobile-cc
+### Upgrading from the old name
 
-The `mobile-cc` command still works. If you installed the old wheel with uv, run
-`uv tool uninstall mobile-cc` before installing the new wheel to avoid a command conflict.
-Existing tmux sessions, profile directories, cache paths and the systemd service keep
-their original names. If the service is already using port 8420, start the launcher with
-`domus --port 8421`. The launcher uses a dedicated `.localhost` address per installation
-and port. Browser settings saved at the former numeric address stay there.
+Domus used to be called `mobile-cc`. If you installed that wheel with uv, run
+`uv tool uninstall mobile-cc` before installing the new one. On its first start Domus moves
+`~/.cache/mobile-cc`, `~/.local/share/mobile-cc` and `~/.local/state/mobile-cc` to the same
+places under `domus`, unless a `domus` folder already exists there. The source service is now
+`domus.service` and expects the checkout at `~/domus`. If the service is already using port 8420,
+start the launcher with `domus --port 8421`. The launcher uses a dedicated `.localhost` address
+per installation and port, so browser settings saved under the old name stay there.
 
 ### Manage accounts from a phone or desktop
 
@@ -130,7 +131,7 @@ The following describes the separate source-based service for phones, notificati
 and Windows wrappers. Those integrations do not authenticate to the packaged launcher.
 Keep the service private and use a separate port if running both modes.
 
-- `server.py` (FastAPI) listens on `127.0.0.1:8420` only. It runs as the systemd user service `mobile-cc`.
+- `server.py` (FastAPI) listens on `127.0.0.1:8420` only. It runs as the systemd user service `domus`.
 - `tailscale serve` publishes it at `https://<machine>.<tailnet>.ts.net/`, reachable from your tailnet only.
 - Proxied requests use Tailscale identity checks. Only devices logged in as the same Tailscale user as this PC get in.
 - Claude sessions run `claude` or `cswap run [N]` inside `tmux new-session`. When Claude exits, the session drops to a login shell.
@@ -271,7 +272,7 @@ Each folder has "New session" and a "Past conversations" list
 "Continue" starts a new tmux session that resumes it (`claude --resume <id>` directly or through cswap for Claude, `codex resume <id>` for Codex).
 The ✎ button on a sidebar row or pane header renames in place (Enter saves, Esc cancels): a live session gets a new tmux
 name (`POST /api/sessions/{name}/rename`); a past conversation gets a title kept only in this app
-(`POST /api/history/{agent}/{id}/title`, stored in `~/.cache/mobile-cc/titles.json`; an empty title brings back the automatic one).
+(`POST /api/history/{agent}/{id}/title`, stored in `~/.cache/domus/titles.json`; an empty title brings back the automatic one).
 The layout is saved in the browser.
 
 ## Optional Windows helper for a Linux host
@@ -285,7 +286,7 @@ Claude Code, Codex and agy running on your Windows PC show up in a "Windows PC" 
   Sessions started without `wm` aren't live here, but their conversations still show up (view-only) via `wm sync`.
 - **`wm sync`** uploads the CLIs' transcripts (`%USERPROFILE%\.claude\projects`, `.codex\sessions`,
   `.gemini\antigravity-cli` conversations; changed in the last 60 days; a live agy db is copied with SQLite's backup)
-  into `~/.cache/mobile-cc/windows/` here. That feeds the Chat view of `wm` sessions and the group's "Past conversations"
+  into `~/.cache/domus/windows/` here. That feeds the Chat view of `wm` sessions and the group's "Past conversations"
   (read-only; to continue one, run e.g. `wm claude --resume <id>` on Windows).
 
 ### Windows helper setup
@@ -368,21 +369,21 @@ The default is `~/EnglishStudy`. The first correction creates two files.
 Translations and correct messages do not generate report entries. Saving the same
 review to a new folder reuses the cached result. If a write fails, fix the folder
 and save the settings again. Turning off reports preserves existing files and keeps
-the feedback cache at `~/.cache/mobile-cc/feedback.json`. Preferences are stored under
+the feedback cache at `~/.cache/domus/feedback.json`. Preferences are stored under
 `~/.config/domus/coaches/` and selected per browser. The server honors the XDG cache
 and configuration directories.
 
 ## Ops
 
 ```sh
-systemctl --user restart mobile-cc       # after editing server.py (static files need only a reload)
-journalctl --user -u mobile-cc -f        # logs
+systemctl --user restart domus       # after editing server.py (static files need only a reload)
+journalctl --user -u domus -f        # logs
 tailscale serve status                   # check the HTTPS mapping
 tailscale serve --https=443 off          # unpublish
 ```
 
 Restarting the service never kills tmux sessions (`KillMode=process`).
-Use `MOBILE_CC_PORT` to change the port and `MOBILE_CC_INBOX` to change the upload folder. The source service accepts only loopback addresses for `MOBILE_CC_HOST`.
+Use `DOMUS_PORT` to change the port and `DOMUS_INBOX` to change the upload folder. The source service accepts only loopback addresses for `DOMUS_HOST`.
 
 ## Android app
 

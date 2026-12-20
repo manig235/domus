@@ -17,8 +17,8 @@ from pathlib import Path
 import uvicorn
 from websockets.asyncio.client import connect
 
-from mobile_cc import server
-from mobile_cc.launcher import LocalAccess
+from domus import server
+from domus.launcher import LocalAccess
 
 
 def serve():
@@ -75,6 +75,7 @@ def message(text, title="Domus", flags=0x10):  # MB_ICONERROR; works without a G
 def desktop():
     import webview
 
+    server.migrate_old_dirs()
     access, port, app, thread = serve()
 
     class Api:

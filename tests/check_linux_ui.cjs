@@ -7,7 +7,7 @@ const path = require("node:path");
 
 const now = Math.floor(Date.now() / 1000);
 const local = [{name:"notes", path:"C:\\Users\\me\\Research", agent:"codex", command:"codex", activity:now - 60, status:null}];
-const remote = [{name:"work", path:"~/mobile-cc", agent:"claude", command:"claude", activity:now - 5, status:{state:"running", ts:now}},
+const remote = [{name:"work", path:"~/domus", agent:"claude", command:"claude", activity:now - 5, status:{state:"running", ts:now}},
   {name:"win-x", path:"C:\\Users\\me\\x", agent:"claude", command:"claude", activity:now, host:"windows"}];
 const past = (cwd, id, title) => ({cwd, mtime:now - 3600, total:1, items:[{agent:"claude", id, cwd, title, mtime:now - 3600}]});
 
@@ -28,9 +28,9 @@ async function open(browser, viewport, opts = {}) {
     if (p.startsWith("/api/linux/") && st.offline) return route.fulfill({status:502, json:{detail:st.state?.detail || "Linux server unreachable."}});
     if (p === "/api/sessions") return route.fulfill({json:{sessions:local, windowsLocal:true, projectNames:{}, home:"C:\\Users\\me", linuxServer:st.linux, linuxState:st.linux ? st.state : null}});
     if (p === "/api/linux/sessions" && req.method() === "POST") return route.fulfill({json:{name:req.postDataJSON().name}});
-    if (p === "/api/linux/sessions" && req.method() === "GET") return route.fulfill({json:{sessions:remote, projectNames:{"~/mobile-cc":"Domus"}, shareHost:"100.64.0.7"}});
+    if (p === "/api/linux/sessions" && req.method() === "GET") return route.fulfill({json:{sessions:remote, projectNames:{"~/domus":"Domus"}, shareHost:"100.64.0.7"}});
     if (p === "/api/history") return route.fulfill({json:{folders:[past("C:\\Users\\me\\Research", "11111111-1111-4111-8111-111111111111", "Lecture outline")]}});
-    if (p === "/api/linux/history") return route.fulfill({json:{folders:[past("~/mobile-cc", "22222222-2222-4222-8222-222222222222", "Proxy design"),
+    if (p === "/api/linux/history") return route.fulfill({json:{folders:[past("~/domus", "22222222-2222-4222-8222-222222222222", "Proxy design"),
       past("~/papers", "33333333-3333-4333-8333-333333333333", "Read the survey"), {cwd:"Windows PC", mtime:now, total:1, items:[]}]}});
     if (p === "/api/linux-server/key") { st.state = {state:"key", detail:"waiting for the password in the SSH window"}; return route.fulfill({json:{ok:true}}); }
     if (p === "/api/linux-server") {
@@ -39,7 +39,7 @@ async function open(browser, viewport, opts = {}) {
       return route.fulfill({json:{server:st.linux, linuxState:st.state}});
     }
     if (p.endsWith("/chat")) return route.fulfill({json:{messages:[{kind:"user", text:"hello from Windows", ts:"1"}, {kind:"assistant", text:"Hi, this is the Linux session.", ts:"2"}], version:"v1", transcript:true, status:null}});
-    if (p === "/api/linux/browse") return route.fulfill({json:{path:url.searchParams.get("path") || "~", dirs:["mobile-cc", "papers"]}});
+    if (p === "/api/linux/browse") return route.fulfill({json:{path:url.searchParams.get("path") || "~", dirs:["domus", "papers"]}});
     if (p === "/api/linux/profiles") return route.fulfill({json:{profiles:[], claude:[{number:1, label:"main", plan:"Max", fiveHour:20}]}});
     if (p === "/api/usage") return route.fulfill({json:{codex:{five:12, week:30}}});
     if (p === "/api/linux/usage") return route.fulfill({json:{claude:{five:41, week:63}}});
@@ -66,7 +66,7 @@ async function open(browser, viewport, opts = {}) {
     assert.deepEqual(await page.$$eval(`${side} .pc-fold span:first-of-type`, (x) => x.map((e) => e.textContent)), ["This PC", "Linux server"]);
     assert.deepEqual(await page.$$eval(`${side} .pc[data-pc="local"] .dg-path`, (x) => x.map((e) => e.textContent)), ["Research"]);
     assert.deepEqual(await page.$$eval(`${side} .pc[data-pc="linux"] .dg-path`, (x) => x.map((e) => e.textContent)), ["Domus", "papers"]);
-    assert.equal(await page.getAttribute(`${side} .pc[data-pc="linux"] .dg-project`, "title"), "Open in File Explorer · ~/mobile-cc");
+    assert.equal(await page.getAttribute(`${side} .pc[data-pc="linux"] .dg-project`, "title"), "Open in File Explorer · ~/domus");
     assert.equal(await page.locator(`${side} .ds`).count(), 2, "the Linux server's Windows-PC session is left out");
     assert.equal(await page.textContent("#desk-linux-val"), "Connected");
     assert.equal(await page.isVisible("#desk-share"), true);
@@ -85,7 +85,7 @@ async function open(browser, viewport, opts = {}) {
     await page.waitForSelector(`${side} [data-past*="33333333"]`);
     if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/linux-desktop.png"});
     // New session in a Linux folder: the Linux folder browser
-    await page.click(`${side} .dg[data-dir="linux:~/mobile-cc"] [data-new]`);
+    await page.click(`${side} .dg[data-dir="linux:~/domus"] [data-new]`);
     await page.waitForFunction(() => document.querySelector("#new-title").textContent === "New session on Linux server");
     await page.click("#existing-folder");
     await page.waitForFunction(() => document.querySelector("#browse-list").textContent.includes("papers"));
@@ -94,8 +94,8 @@ async function open(browser, viewport, opts = {}) {
     if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/linux-new.png"});
     const post = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/linux/sessions"));
     await page.click("#btn-create");
-    assert.equal((await post).postDataJSON().dir, "~/mobile-cc");
-    await page.waitForFunction(() => desk.panes[0].s.name === "linux:mobile-cc");
+    assert.equal((await post).postDataJSON().dir, "~/domus");
+    await page.waitForFunction(() => desk.panes[0].s.name === "linux:domus");
     await page.evaluate(() => closeSheet(true));
     // collapse a PC section; it stays collapsed
     await page.click(`${side} [data-pc-fold="local"]`);

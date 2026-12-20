@@ -43,7 +43,7 @@ def main():
     project = config["project"]
     dist = f"domus_agents-{project['version']}"
     runtime = {"launcher.py", "notify_hook.py", "server.py"}
-    assets = set(config["tool"]["setuptools"]["package-data"]["mobile_cc"])
+    assets = set(config["tool"]["setuptools"]["package-data"]["domus"])
     assert assets and all(path.startswith("static/") for path in assets)
     source = runtime | assets | {
         "LICENSE", "MANIFEST.in", "PYPI.md", "README.md", "SECURITY.md", "_build.py", "pyproject.toml", "uv.lock",
@@ -70,7 +70,7 @@ def main():
             assert archive.extractfile(f"{dist}/{path}").read() == (root / path).read_bytes(), path
 
     dist_info = f"{dist}.dist-info"
-    wheel_files = {f"mobile_cc/{path}" for path in runtime | assets}
+    wheel_files = {f"domus/{path}" for path in runtime | assets}
     wheel_files.update(f"{dist_info}/{path}" for path in {"METADATA", "RECORD", "WHEEL", "entry_points.txt", "top_level.txt"})
     wheel_license = f"{dist_info}/licenses/LICENSE"
     wheel_files.add(wheel_license)
@@ -82,11 +82,10 @@ def main():
         entry_points = configparser.ConfigParser()
         entry_points.read_string(archive.read(f"{dist_info}/entry_points.txt").decode("utf-8"))
         assert dict(entry_points["console_scripts"]) == {
-            "domus": "mobile_cc.launcher:main",
-            "mobile-cc": "mobile_cc.launcher:main",
+            "domus": "domus.launcher:main",
         }
         for path in runtime | assets:
-            assert archive.read(f"mobile_cc/{path}") == (root / path).read_bytes(), path
+            assert archive.read(f"domus/{path}") == (root / path).read_bytes(), path
 
     print("check_packaging: ok")
 
