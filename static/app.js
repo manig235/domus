@@ -1397,6 +1397,13 @@ class Sess {
     }
     if (this.mode === "chat" && this.trust && !text) return;
     const queued = this.mode === "chat" && text && (withEnter || this.trust);
+    if (text && !queued && this.ws?.readyState !== WebSocket.OPEN) {
+      c.value = text; // keep it (with any upload paths) rather than send into a closed socket
+      this.grow();
+      this.saveDraft();
+      toast("Not connected. Your message is kept; send it again once reconnected.", "cautionary", 4000);
+      return;
+    }
     if (text) {
       if (queued) {
         const source = c.value;
@@ -1470,10 +1477,20 @@ class Sess {
 
   /* chat */
   sendOther(row) {
-    const text = row.querySelector("input").value.trim();
+    const input = row.querySelector("input");
+    input.blur(); // commits an IME syllable still being composed
+    const text = input.value.trim(), sock = this.ws;
     if (!text) return;
+    // The text stays in the field until the card goes away, so a dropped socket only needs a notice.
+    const lost = () => toast("Connection dropped. Your text is still in the box; check Terminal, then Send again.", "cautionary", 5000);
+    if (sock?.readyState !== WebSocket.OPEN) return lost();
     const steps = [...JSON.parse(row.dataset.keys), `\x1b[200~${text}\x1b[201~`, "\r"];
-    steps.forEach((k, i) => setTimeout(() => this.sendInput(k), i * 160));
+    let stopped = false;
+    steps.forEach((k, i) => setTimeout(() => {
+      if (stopped) return;
+      if (this.ws !== sock || sock.readyState !== WebSocket.OPEN) { stopped = true; return lost(); }
+      this.sendInput(k);
+    }, i * 160));
     setTimeout(() => this.loadChat(true), steps.length * 160 + 350);
     buzz();
   }
@@ -1670,7 +1687,14 @@ class Sess {
         <div class="row">${[["1", "1"], ["2", "2"], ["3", "3"], ["Esc · No", "\x1b"]].map(([l, k]) => `<button class="key" data-send="${esc(k)}">${esc(l)}</button>`).join("")}
         <button class="key" data-view="reader">See options</button></div></div>`;
     }
-    if (this.el.foot.innerHTML !== html) this.el.foot.innerHTML = html;
+    // Compare serialized forms: esc's &#39; never round-trips, so a raw compare re-rendered (and wiped the Other field) every poll.
+    const next = document.createElement("template"), foot = this.el.foot;
+    next.innerHTML = html;
+    if (foot.innerHTML === next.innerHTML) return;
+    const old = foot.querySelector(".other-in"), focused = old && document.activeElement === old;
+    foot.innerHTML = html;
+    const now = old?.value && foot.querySelector(".other-in");
+    if (now) { now.value = old.value; if (focused) now.focus(); }
   }
 
   async loadChat(force) {
