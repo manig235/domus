@@ -585,3 +585,36 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert err.status_code == 404
             else:
                 raise AssertionError(name)
+
+# Transcript is a projection. Detailed Chat keeps progress, commands and previews.
+cache = server.CodexChat(Path("unused"))
+cache.add(item({"type":"UserMessage", "content":[{"type":"text", "text":"What changed?"}]}))
+for phase, text in [("commentary","Checking"), ("final_answer","Ready")]:
+    cache.add(item({"type":"AgentMessage","phase":phase,"content":[{"type":"Text","text":text}]}))
+assert server.transcript_messages(cache.items) == [
+    {"kind":"user","text":"What changed?"}, {"kind":"assistant","text":"Ready"}]
+assert cache.items[1]["text"] == "Checking"
+cache = server.ChatCache(Path("unused"))
+cache.add({"type":"assistant","message":{"id":"one","content":[
+    {"type":"text","text":"Checking"}, {"type":"tool_use","name":"Shell","input":{}}]}})
+cache.add({"type":"assistant","message":{"id":"two","content":[{"type":"text","text":"Ready"}]}})
+assert server.transcript_messages(cache.items) == [{"kind":"assistant","text":"Ready"}]
+assert server.transcript_messages([{"kind":"user","text":"","images":1,"previews":["unused"]},
+    {"kind":"note","text":"Context compacted"}, {"kind":"tool","text":"shell"},
+    {"kind":"assistant","text":"Unmarked"}]) == [{"kind":"user","text":"[1 image]"},
+    {"kind":"assistant","text":"Unmarked"}]
+with tempfile.TemporaryDirectory() as root:
+    labels = Path(root) / "projects.json"
+    with patch.object(server, "PROJECT_NAMES", labels), patch.object(server, "_project_names", {}):
+        for title in ("수업 자료", ""):
+            server.name_project(server.ProjectName(cwd="~/project", name=title))
+            assert json.loads(labels.read_text()) == ({"~/project":title} if title else {})
+    with patch.object(server.subprocess, "Popen") as launch:
+        try:
+            server.open_explorer(SimpleNamespace(scope={}), server.ProjectFolder(cwd="~/project"))
+        except server.HTTPException as e:
+            assert e.status_code == 403
+        else:
+            raise AssertionError("Remote Explorer launch")
+        launch.assert_not_called()
+print("check_chat: ok (transcript and project labels)")

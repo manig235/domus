@@ -354,7 +354,7 @@ def api_sessions():
     live = {s["name"] for s in every}
     for gone in [k for k in _status if k not in live]:
         del _status[gone]
-    result = {"sessions": sessions + [r.pane() for r in list(_remote.values())]}
+    result = {"sessions": sessions + [r.pane() for r in list(_remote.values())], "projectNames": _project_names}
     if WINDOWS:
         result["windowsLocal"] = True
     return result
@@ -1274,16 +1274,22 @@ class ChatCache:
                 self.items.append({**it, "ts": ts})
             return
         mid = msg.get("id")
+        progress = msg.get("stop_reason") == "tool_use" or any(
+            isinstance(part, dict) and part.get("type") == "tool_use" for part in content or [])
         for part in content or []:
             if not isinstance(part, dict):
                 continue
             if part.get("type") == "text" and part.get("text", "").strip():
                 last = self.items[-1] if self.items else None
-                if last and last["kind"] == "assistant" and last.get("mid") == mid:
+                if mid and last and last["kind"] == "assistant" and last.get("mid") == mid:
                     last["text"] += "\n\n" + part["text"].strip()
                 else:
                     self.items.append({"kind": "assistant", "text": part["text"].strip(), "mid": mid, "ts": ts})
+                if progress:
+                    self.items[-1]["phase"] = "commentary"
             elif part.get("type") == "tool_use":
+                if mid and self.items and self.items[-1].get("mid") == mid:
+                    self.items[-1]["phase"] = "commentary"
                 it = {"kind": "tool", "name": part.get("name", "tool"),
                       "text": tool_summary(part.get("name", ""), part.get("input") or {}), "error": False, "ts": ts}
                 self.tools[part.get("id")] = it
@@ -1373,7 +1379,7 @@ class CodexChat(ChatCache):
             text = "\n".join(c.get("text", "") for c in it.get("content") or []
                              if isinstance(c, dict) and c.get("type") == "Text").strip()
             if text:
-                self.items.append({"kind": "assistant", "text": text, "ts": ts})
+                self.items.append({"kind": "assistant", "text": text, "ts": ts, "phase": it.get("phase")})
         elif kind == "ContextCompaction":
             self.items.append({"kind": "note", "text": "Context compacted", "ts": ts})
         elif kind in ("CommandExecution", "FileChange", "McpToolCall", "DynamicToolCall", "ImageView"):
@@ -1493,9 +1499,12 @@ def agy_items(rows) -> list[dict]:
                     items.append({"kind": "user", "text": text, "ts": agy_ts(step)})
             elif kind == AGY_REPLY:
                 reply, ts = pb_one(step, 20), agy_ts(step)
+                calls = pb_all(reply, 7)
                 if text := pb_text(reply, 1):  # 20.3 is the thought summary: left out, like Claude's thinking
                     items.append({"kind": "assistant", "text": text, "ts": ts})
-                for call in pb_all(reply, 7):
+                    if calls:
+                        items[-1]["phase"] = "commentary"
+                for call in calls:
                     name = pb_text(call, 2) or "tool"
                     try:
                         args = json.loads(pb_one(call, 3))
@@ -1804,12 +1813,33 @@ def plain_choices(lines: list[str], foot: int) -> dict | None:
     return {"title": " ".join(block)[:300], "options": options, "multi": False, "submit": None, "cursor": cursor}
 
 
+def transcript_messages(items: list[dict]) -> list[dict]:
+    """Keep conversation text only. Older logs have no phase, so preserve unmarked replies."""
+    messages = []
+    for item in items:
+        kind = item["kind"]
+        if kind == "assistant":
+            if item.get("phase") not in (None, "", "final_answer"):
+                continue
+        elif kind != "user":
+            continue
+        text = item.get("text", "").strip()
+        if kind == "user" and item.get("images"):
+            n = item["images"]
+            text = f"[{n} image{'s' if n != 1 else ''}] {text}".rstrip()
+        if text:
+            messages.append({"kind": kind, "text": text})
+    return messages
+
+
 @app.get("/api/sessions/{name}/chat")
-def api_chat(name: str, since: str = "", fb: int = 0, coach: str = ""):
+def api_chat(name: str, since: str = "", fb: int = 0, coach: str = "", transcript: bool = False):
     pane = find_pane(name) if NAME_RE.match(name) else None
     if not pane:
         raise HTTPException(404, "No such session.")
     path = transcript_for(pane)
+    if transcript:
+        return chat_response(path, pane["agent"], "", None, transcript_only=True)
     r = chat_response(path, pane["agent"], since, _status.get(name), fb, True, coach)
     profile = pane.get("profile", "")
     scope = {"profile": profile, "profileLabel": pane.get("profileLabel", "")}
@@ -1822,7 +1852,7 @@ def api_chat(name: str, since: str = "", fb: int = 0, coach: str = ""):
 
 
 def chat_response(path: Path | None, agent: str | None, since: str, status: dict | None,
-                  fb: int = 0, generate: bool = False, coach: str = "") -> dict:
+                  fb: int = 0, generate: bool = False, coach: str = "", *, transcript_only: bool = False) -> dict:
     if not path:
         return {"version": "none", "messages": [], "transcript": None}
     cache = _chats.get(str(path))
@@ -1835,12 +1865,14 @@ def chat_response(path: Path | None, agent: str | None, since: str, status: dict
         cache.update()
     except OSError:
         raise HTTPException(404, "Transcript not readable.")
+    if transcript_only:
+        return {"messages": transcript_messages(cache.items)}
     version = f"{hashlib.blake2b(os.fsencode(path), digest_size=8).hexdigest()}.{cache.version}"
     if fb:
         version += f".f{_fb_ver}.{coach}"  # finished feedback re-renders the chat on the next poll
     if since == version:
         return {"version": version, "same": True, "status": status}
-    messages = [{k: v for k, v in it.items() if k != "mid"} for it in cache.items]
+    messages = [{k: v for k, v in it.items() if k not in ("mid", "phase")} for it in cache.items]
     return {"version": version, "status": status, "messages": with_feedback(messages, generate, coach) if fb else messages,
             "transcript": path.stem}
 
@@ -2405,6 +2437,56 @@ def with_feedback(messages: list[dict], generate: bool, coach: str = "") -> list
 
 ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 CODEX_INDEX = HOME / ".codex" / "session_index.jsonl"
+PROJECT_NAMES = PROFILE_ROOT.parent / "project-names.json"
+_project_names = _load_json(PROJECT_NAMES)
+_project_lock = threading.Lock()
+
+
+class ProjectFolder(BaseModel):
+    cwd: str = Field(min_length=1, max_length=4096)
+
+
+class ProjectName(ProjectFolder):
+    name: str = Field(max_length=100)
+
+
+@app.post("/api/projects/name")
+def name_project(body: ProjectName):
+    global _project_names
+    label = " ".join(body.name.split())
+    with _project_lock:
+        names = _project_names.copy()
+        if label:
+            names[body.cwd] = label
+        else:
+            names.pop(body.cwd, None)
+        try:
+            PROJECT_NAMES.parent.mkdir(parents=True, exist_ok=True)
+            temp = PROJECT_NAMES.with_suffix(".tmp")
+            temp.write_text(json.dumps(names), encoding="utf-8")
+            temp.replace(PROJECT_NAMES)
+        except OSError as exc:
+            raise HTTPException(500, "Could not save project name.") from exc
+        _project_names = names
+    return {"name": label}
+
+
+@app.post("/api/projects/explorer")
+def open_explorer(request: Request, body: ProjectFolder):
+    if not WINDOWS or not request.scope.get(LOCAL_ACCESS):
+        raise HTTPException(403, "Explorer requires the local Windows app.")
+    if body.cwd.startswith(("/", chr(92))) or ".." in Path(body.cwd).parts:
+        raise HTTPException(400, "Choose a local project folder.")
+    folder = home_path(body.cwd)
+    if not folder.is_dir() or not re.fullmatch(r"[A-Za-z]:", folder.drive):
+        raise HTTPException(404, "Local project folder not found.")
+    try:
+        subprocess.Popen([str(Path(os.environ["SystemRoot"]) / "explorer.exe"), str(folder)])
+    except OSError as exc:
+        raise HTTPException(400, "Could not open File Explorer.") from exc
+    return {"opened": True}
+
+
 TITLES_FILE = TRANSCRIPTS_FILE.parent / "titles.json"  # app-only titles; CLI files stay untouched
 _titles: dict[str, str] = _load_json(TITLES_FILE)
 HEAD_BYTES = 4 << 20

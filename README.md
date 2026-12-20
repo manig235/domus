@@ -136,6 +136,18 @@ from agy's `cache/last_conversations.json`; past ones from `conversation_summari
 | Images | 📎, paste into the composer, or share from Gallery → "Domus" (installed app only) |
 | Copy text | ⋯ → Screen text |
 
+**Project names.** Set the optional project name when creating a new workspace or use the pencil
+beside a folder in the sidebar. Press Enter to save. Clearing a project name restores the path.
+Names are shared across devices connected to the same Domus server. Sessions and files keep their names.
+
+**File Explorer.** Click a project name on Windows to open its folder. The arrow beside it
+expands or collapses the session list. Native Windows Domus opens Explorer directly. For a Windows
+browser connected to Linux, the optional Domus Explorer helper registers the `domus-folder` link
+type for the current Windows user. Build `windows/FolderLink.cs` as described in the source or
+run the supplied DomusExplorer.exe. Enter the hostname you use for `\\server\home` and choose
+**Enable Explorer links**. The helper only opens folders under that share. The browser may ask for
+permission to open the external app.
+
 **Phone home.** The home screen has the desktop sidebar's parts: the AI usage gauges on top (every 60 s while home is
 open), then sessions grouped by folder (tap a folder to fold it; "New session" per folder; ✎ renames; ⋯ for options) with
 each folder's "Past conversations". A past conversation opens full-screen, read-only; "Continue" resumes it as a new
@@ -165,8 +177,10 @@ Startup buffering and approval prompts do not require a steering decision. Ctrl/
 available for immediate guidance. CLI prompt wording and customized shortcuts can affect detection.
 
 **Terminal history.** New Codex sessions run inline to preserve scrollback. Existing fullscreen
-sessions without mouse reporting show a transcript on scroll when available. This view may omit
-terminal-only output. Windows uses the local terminal buffer for ordinary shell sessions.
+sessions without mouse reporting show a transcript on scroll when available. Transcript shows
+prompts and answers, with image counts in place of attachments. It omits tool activity, status notes
+and recognized progress messages. Older conversations may contain unmarked updates. Chat keeps
+the detailed activity. The phone shortcut **Transcript** opens the same concise view. Windows uses the local terminal buffer for ordinary shell sessions.
 
 **Choice prompts in Chat.** When a session is waiting on a numbered choice (Claude permission prompt or AskUserQuestion,
 Codex approval), the chat view (phone and desktop) shows each option as a button with its full text. The server reads

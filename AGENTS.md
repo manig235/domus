@@ -57,3 +57,9 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 - **Other field wiped (fixed 2026-12-20):** `renderFoot` compared raw `innerHTML`. `esc()`'s `&#39;` never round-trips, so any prompt with an apostrophe re-rendered the choice card on every poll and wiped the Other field mid-typing. Compare serialized forms instead.
 - **Dead sockets:** `send()` drops input silently when the WebSocket isn't open, which is common on the phone after sleep. Keep the user's text instead of clearing the box.
 - **Taildrop:** it needs sudo, because no operator is set.
+
+## Project folders and Transcript
+
+- A project name is a display label shared by devices on the same host. The folder path remains the stable key for sessions, histories, and Explorer links.
+- The Windows browser helper accepts relative folders only. The server and home share belong to local setup, never to the incoming link.
+- Transcript is the concise conversation view. Prefer the provider's phase or tool metadata to guessing from prose, because a genuine answer may sound like a progress update.

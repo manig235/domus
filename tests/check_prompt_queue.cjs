@@ -14,6 +14,10 @@ async function check(browser, mobile) {
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.hostname !== "domus.test") return route.abort();
+    if (url.searchParams.get("transcript") === "1") return route.fulfill({json:{messages:[
+      {kind:"user", text:"Where are the lecture notes?"}, {kind:"tool",text:"command"},
+      {kind:"assistant",text:"The lecture notes are in main.tex."}
+    ]}});
     if (url.pathname === "/api/chat-file/info") return route.fulfill({json:{
       path:"/home/test/project/example.pdf", homePath:"project/example.pdf", native:false}});
     if (url.pathname === "/api/rewrite") {
@@ -225,7 +229,10 @@ async function check(browser, mobile) {
     s.scrolled = true;
     socket.onmessage({data:JSON.stringify({t:"transcript"})});
   });
-  await page.locator(".terminal-history:visible").waitFor();
+  const transcript = page.locator(".terminal-history:visible");
+  await transcript.getByText(/lecture notes are in/).waitFor();
+  assert.equal(await transcript.textContent(),"You\nWhere are the lecture notes?\n\nAssistant\nThe lecture notes are in main.tex.");
+  if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + (mobile ? "/transcript-phone.png" : "/transcript.png")});
   await page.locator(".term-status:visible").first().click();
   assert.equal(await page.locator(".terminal-history:visible").count(),0);
   assert.deepEqual(errors,[]);

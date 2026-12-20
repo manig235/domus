@@ -329,7 +329,8 @@ setupStart.addEventListener("click", () => {
 /* ------------------------------------------------------------ home */
 async function loadSessions() {
   try {
-    const { sessions, windowsLocal: local } = await api("/api/sessions");
+    const { sessions, windowsLocal: local, projectNames = {} } = await api("/api/sessions");
+    state.projectNames = projectNames;
     if (local) showWindowsTools();
     state.sessions = sessions;
     for (const s of openSessions()) s.showRewrite();
@@ -680,6 +681,7 @@ function setDir(dir) {
 
 function workspaceMode(auto) {
   form.autoFolder = auto;
+  $("#project-name-field").hidden = !auto;
   clearTimeout(browse.typing);
   browse.seq++;
   $("#auto-folder").setAttribute("aria-pressed", String(auto));
@@ -700,6 +702,7 @@ $("#existing-folder").onclick = () => workspaceMode(false);
 
 async function openNewSession(dir, account = "auto") {
   form.nameTouched = false;
+  $("#new-project-name").value = "";
   form.account = account;
   form.model = form.effort = form.profile = "";
   form.dir.value = "~";
@@ -788,12 +791,20 @@ async function createSession() {
   const btn = $("#btn-create");
   btn.classList.add("loading");
   try {
+    const project = form.autoFolder && $("#new-project-name").value.trim();
     const { name } = await api("/api/sessions", {
       method: "POST",
       body: JSON.stringify({ name: form.name.value.trim(), auto_folder: form.autoFolder, dir: form.dir.value.trim(), account: form.account, profile: form.profile, model: form.model, effort: form.effort }),
     });
     closeSheet();
     await loadSessions();
+    if (project) {
+      const cwd = sessionInfo(name)?.path;
+      if (cwd) {
+        try { await saveProjectName(cwd, project); renderDesk(); }
+        catch (err) { toast(err.message, "negative"); }
+      } else toast("Session started. Use the folder pencil to name the project.", "cautionary");
+    }
     // Use an empty pane first, then stack over the least recently active pane.
     if (desk.on) placeIn(subTarget(null) || desk.panes[desk.focused], name); else openSession(name);
   } catch (err) {
@@ -1072,10 +1083,12 @@ class Sess {
     this.el.term.append(view);
     this.setStatus("Transcript · return to live", "#3385ff");
     try {
-      const data = await api(`/api/sessions/${encodeURIComponent(this.name)}/chat`);
+      const data = await api(`/api/sessions/${encodeURIComponent(this.name)}/chat?transcript=1`);
       if (this.historyView !== view) return;
-      const text = (data.messages || []).map(m => [m.name || m.kind, m.text].join("  ")).join("\n\n");
-      view.textContent = text || "This fullscreen session has no transcript yet.";
+      const text = (data.messages || [])
+        .filter(m => m.kind === "user" || m.kind === "assistant")
+        .map(m => `${m.kind === "user" ? "You" : "Assistant"}\n${m.text}`).join("\n\n");
+      view.textContent = text || "No conversation messages yet.";
       view.scrollTop = view.scrollHeight - view.clientHeight - 80;
     } catch {
       if (this.historyView === view) this.exitScroll();
@@ -2484,7 +2497,12 @@ const SHORTCUTS = [
     ["Toggle fast mode", "⌥O", "Fast mode on/off", ["\x1bo"]],
   ]],
   ["View", [
-    ["Transcript", "^O", "Detailed transcript with tool output", ["\x0f"]],
+    ["Transcript", "", "Your messages and agent replies", () => {
+      if (M.mode !== "term") setView("term");
+      if (M.historyView) return M.exitScroll();
+      M.scrolled = true;
+      M.showTranscript();
+    }],
     ["To-do list", "^T", "Show or hide Claude's task list", ["\x14"]],
     ["Help", "?", "Shortcut help (on an empty prompt)", ["?"]],
     ["Redraw", "^L", "Redraw the screen", ["\x0c"]],
@@ -2513,7 +2531,8 @@ function openShortcuts() {
     if (!b) return;
     buzz();
     closeSheet(true);
-    sendKeys(flat[+b.dataset.sc]);
+    const action = flat[+b.dataset.sc];
+    if (typeof action === "function") action(); else sendKeys(action);
   };
 }
 
@@ -3295,7 +3314,8 @@ function editInline(target, value, max, label, save, btn) {
     desk.editing = false;
     renderDesk();
     // a re-rendered sidebar row has a new ✎ button: find it by what it renames
-    const again = btn.isConnected ? btn : $(btn.dataset.renamePast ? `[data-rename-past="${CSS.escape(btn.dataset.renamePast)}"]` : `.ds[data-name="${CSS.escape(kept)}"] [data-rename]`, listEl());
+    const again = btn.isConnected ? btn : btn.dataset.projectName ?
+      $(`[data-project-name="${CSS.escape(btn.dataset.projectName)}"]`, listEl()) : $(btn.dataset.renamePast ? `[data-rename-past="${CSS.escape(btn.dataset.renamePast)}"]` : `.ds[data-name="${CSS.escape(kept)}"] [data-rename]`, listEl());
     if (refocus && again) again.focus();
   };
   input.addEventListener("keydown", (e) => {
@@ -3388,6 +3408,28 @@ function deskGroups() {
   return [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.t - a.t);
 }
 
+async function saveProjectName(cwd, name) {
+  const saved = await api("/api/projects/name", {method:"POST", body:JSON.stringify({cwd, name})});
+  state.projectNames = {...state.projectNames, [cwd]:saved.name};
+}
+
+function explorerAvailable(cwd) {
+  return cwd !== WIN_GROUP && (windowsLocal || (/Windows/i.test(navigator.userAgent) &&
+    (cwd === "~" || cwd.startsWith("~/"))));
+}
+
+async function openProjectFolder(cwd) {
+  if (windowsLocal) {
+    try { await api("/api/projects/explorer", {method:"POST", body:JSON.stringify({cwd})}); }
+    catch (err) { toast(err.message, "negative"); }
+    return;
+  }
+  const relative = cwd === "~" ? "." : cwd.slice(2);
+  const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(relative)))
+    .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  location.href = "domus-folder://open/" + encoded;
+}
+
 // folder accordion: saved open/closed per folder ("deskFolders"); unsaved ones are open when they have live sessions
 const folderOpen = (g) => loadJSON("deskFolders", {})[g.cwd] ?? g.live.length > 0;
 
@@ -3431,10 +3473,15 @@ function groupsHTML(shown, pastShown, phone) {
   const groups = deskGroups();
   return groups.length ? groups.map((g) => {
     const open = desk.pastOpen.has(g.cwd), fold = folderOpen(g);
-    return `<div class="dg" data-dir="${esc(g.cwd)}">
+    const cwd = esc(g.cwd), label = esc(state.projectNames?.[g.cwd] || g.cwd);
+    const explorer = explorerAvailable(g.cwd);
+    return `<div class="dg" data-dir="${cwd}">
       <div class="dg-head"${drag} title="${phone ? "Hold, then drag" : "Drag"} to reorder folders">
-        <button type="button" class="dg-toggle dg-fold" data-fold="${esc(g.cwd)}" aria-expanded="${fold}">${I.chevronR}<span class="dg-path" title="${esc(g.cwd)}">${esc(g.cwd)}</span>${fold ? "" : `<span class="dg-count">${g.live.length || ""}</span>`}</button>
-        ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="dg-new" data-new="${esc(g.cwd)}" aria-label="New session in ${esc(g.cwd)}">${I.plus}<span>New session</span></button>`}</div>
+        <button type="button" class="dg-toggle dg-fold" data-fold="${cwd}" aria-label="Toggle ${label}" aria-expanded="${fold}">${I.chevronR}</button>
+        <button type="button" class="dg-project" ${explorer ? "data-explorer" : "data-fold"}="${cwd}" title="${explorer ? "Open in File Explorer · " : ""}${cwd}"><span class="dg-path">${label}</span></button>
+        ${!fold && g.live.length ? `<span class="dg-count">${g.live.length}</span>` : ""}
+        ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="icon-btn dg-rename" data-project-name="${cwd}" title="Name project" aria-label="Name project ${label}">${I.edit}</button>
+        <button type="button" class="dg-new" data-new="${cwd}" title="New session in ${cwd}" aria-label="New session in ${cwd}">${I.plus}<span>New session</span></button>`}</div>
       ${!fold ? "" : g.live.map(liveRow).join("") +
         (g.past ? `<button type="button" class="dg-toggle" data-toggle="${esc(g.cwd)}" aria-expanded="${open}">${I.chevronR}<span>Past conversations (${g.past.total})</span></button>${open ? pastRows(g.past) : ""}` : "")}
     </div>`;
@@ -3516,9 +3563,16 @@ $("#desk-notify").addEventListener("click", async () => {
 
 /* sidebar (desktop) and the phone home list */
 function onListClick(e) {
-  const b = e.target.closest("[data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past]");
+  const b = e.target.closest("[data-explorer], [data-project-name], [data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past]");
   if (b) {
-    if (b.dataset.new) openNewSession(b.dataset.new);
+    if (b.dataset.explorer) openProjectFolder(b.dataset.explorer);
+    else if (b.dataset.projectName) {
+      const cwd = b.dataset.projectName;
+      const target = $(".dg-project", b.closest(".dg-head"));
+      editInline(target, state.projectNames?.[cwd] || "", 100, "Project name (empty restores path)",
+        value => saveProjectName(cwd, value), b);
+    }
+    else if (b.dataset.new) openNewSession(b.dataset.new);
     else if (b.dataset.fold) {
       const saved = loadJSON("deskFolders", {}), g = deskGroups().find((x) => x.cwd === b.dataset.fold);
       saved[b.dataset.fold] = !(g ? folderOpen(g) : true);
