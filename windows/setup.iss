@@ -1,7 +1,7 @@
 [Setup]
 AppId=Domus.Local.Windows
 AppName=Domus
-AppVersion=0.2.0-beta.3
+AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\Domus
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

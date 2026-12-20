@@ -31,6 +31,41 @@ with patch.object(wm, "SERVER", "https://example.test"), patch.object(wm.shutil,
     assert "agy" in log.call_args.args[0]
     console.assert_not_called()
 
+# Update check: version order, release filtering, and the endpoint with the fetch mocked (no network)
+vk = server.version_key
+assert vk("0.2.0-beta.10") > vk("0.2.0-beta.9") > vk("0.2.0-beta.3") and vk("0.2.0") > vk("0.2.0-beta.10")
+assert vk("v0.3.0-beta.1") > vk("0.2.0") and vk("0.2.0-rc.1") > vk("0.2.0-beta.9")
+exe = lambda n: [{"name": "Domus-Setup.exe", "browser_download_url": f"https://example.test/{n}/Domus-Setup.exe"}]
+releases = [{"tag_name": "v0.1.0", "assets": [{"name": "domus.whl"}]},
+            {"tag_name": "v0.9.0", "assets": [{"name": "domus.whl"}]},
+            {"tag_name": "v0.2.0-beta.10", "assets": exe("b10")},
+            {"tag_name": "v0.2.0-beta.11", "assets": exe("b11"), "draft": True},
+            {"tag_name": "v0.2.0-beta.9", "assets": exe("b9")}, {"tag_name": "nightly", "assets": exe("n")}]
+assert server.newest_windows_release(releases) == {"latest": "0.2.0-beta.10", "url": "https://example.test/b10/Domus-Setup.exe"}
+assert server.newest_windows_release(releases[:2]) is None
+
+
+class FakeResponse:
+    def __init__(self, body): self.body = body
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def read(self, *a): return json.dumps(self.body).encode()
+
+
+with patch.object(server, "WINDOWS", True), patch.object(server, "WINDOWS_VERSION", "0.2.0-beta.4"):
+    with patch.object(server, "urlopen", return_value=FakeResponse(releases)) as fetch:
+        server._update = (0.0, None)
+        assert server.api_update() == {"current": "0.2.0-beta.4", "latest": "0.2.0-beta.10",
+                                       "url": "https://example.test/b10/Domus-Setup.exe"}
+        server.api_update()
+        assert fetch.call_count == 1 and fetch.call_args.args[0].get_header("User-agent") == "Domus-update-check"
+    with patch.object(server, "WINDOWS_VERSION", "0.2.0"):
+        assert server.api_update() == {"current": "0.2.0"}
+    with patch.object(server, "urlopen", side_effect=OSError("offline")):
+        server._update = (0.0, None)
+        assert server.api_update() == {"current": "0.2.0-beta.4"}
+assert server.api_update() == {"current": None}
+
 tmp = Path(tempfile.mkdtemp())
 server.WIN_ROOT = tmp / "mirror"
 server.PROJECTS, server.CODEX_SESSIONS = tmp / "none/projects", tmp / "none/sessions"  # keep this PC's own history out

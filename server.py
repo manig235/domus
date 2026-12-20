@@ -40,6 +40,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 WINDOWS = os.name == "nt"
+WINDOWS_VERSION = "0.2.0-beta.4"  # the Windows desktop release; windows/build.ps1 passes it to the installer
 if WINDOWS:
     from . import native
 else:
@@ -334,6 +335,55 @@ def api_setup():
     if WINDOWS:
         result["windowsLocal"] = True
     return result
+
+
+def version_key(v: str) -> tuple:
+    """Order "0.2.0-beta.10" > "0.2.0-beta.9" and "0.2.0" > any "0.2.0-beta.N"."""
+    core, _, pre = v.lstrip("v").partition("-")
+    nums = tuple(int(x) for x in core.split("."))
+    if not pre:
+        return nums, (1,)
+    return nums, (0, *((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split(".")))
+
+
+def newest_windows_release(releases: list) -> dict | None:
+    """The highest v0.2+ release with a Domus-Setup.exe (v0.1.0 is the Linux wheel)."""
+    best = None
+    for r in releases:
+        tag = r.get("tag_name") or ""
+        exe = next((a for a in r.get("assets") or [] if a.get("name") == "Domus-Setup.exe"), None)
+        try:
+            key = version_key(tag)
+        except ValueError:
+            continue
+        if r.get("draft") or not exe or key[0] < (0, 2):
+            continue
+        if best is None or key > best[0]:
+            best = key, {"latest": tag.lstrip("v"), "url": exe.get("browser_download_url") or r.get("html_url")}
+    return best and best[1]
+
+
+_update: tuple[float, dict | None] = (0.0, None)
+
+
+@app.get("/api/update")
+def api_update():
+    global _update
+    if not WINDOWS:
+        return {"current": None}
+    if time.monotonic() - _update[0] > 6 * 3600 or not _update[0]:
+        found = None
+        try:
+            req = URLRequest("https://api.github.com/repos/manig235/domus/releases?per_page=30",
+                             headers={"User-Agent": "Domus-update-check", "Accept": "application/vnd.github+json"})
+            with urlopen(req, timeout=5) as response:
+                found = newest_windows_release(json.load(response))
+        except Exception:
+            pass  # offline or rate-limited: no alert, try again next window
+        _update = time.monotonic(), found
+    found = _update[1]
+    newer = found and version_key(found["latest"]) > version_key(WINDOWS_VERSION)
+    return {"current": WINDOWS_VERSION, **(found if newer else {})}
 
 
 @app.get("/api/sessions")

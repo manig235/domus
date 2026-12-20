@@ -227,13 +227,33 @@ function showWindowsTools() {
   if (windowsLocal) return;
   windowsLocal = true;
   $("#pick-folder").hidden = false;
-  for (const item of [$("#desk-fb"), $(".setup-coach"), $("#setup-ssh-title").parentElement]) {
+  for (const item of [$("#desk-fb"), $("#desk-share"), $(".setup-coach"), $("#setup-ssh-title").parentElement]) {
     item.style.display = "none";
   }
   $("#setup-intro").textContent = "Choose a folder on this PC and start PowerShell or an installed agent. Keep the Domus window open while you work.";
   $("#setup-agents-title").nextElementSibling.textContent = "Install and sign in to Claude Code, Codex or Antigravity (agy) on this PC. Restart Domus after installing a CLI.";
   setupStart.textContent = "New PowerShell session";
   AGENT_HINT.shell = "Run PowerShell in this folder.";
+  checkUpdate();
+  setInterval(checkUpdate, 6 * 3600e3);
+}
+
+// native Windows only: a newer GitHub release shows a notice until Later skips that version ("updateSkip")
+async function checkUpdate() {
+  let u;
+  try { u = await api("/api/update"); } catch { return; }
+  const show = !!u.latest && localStorage.getItem("updateSkip") !== u.latest;
+  for (const el of document.querySelectorAll(".update-note")) {
+    el.hidden = !show;
+    if (!show) continue;
+    el.innerHTML = `<span class="t-label1">Domus v${esc(u.latest)} is available</span><span class="update-acts">` +
+      `<a class="btn sm solid primary" href="${esc(u.url)}" target="_blank" rel="noopener">Download</a>` +
+      `<button type="button" class="btn sm outlined assistive">Later</button></span>`;
+    el.querySelector("button").onclick = () => {
+      localStorage.setItem("updateSkip", u.latest);
+      for (const n of document.querySelectorAll(".update-note")) n.hidden = true;
+    };
+  }
 }
 
 const SETUP_TOOLS = ["tmux", "claude", "codex", "agy", "cswap", "ssh"];

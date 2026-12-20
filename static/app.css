@@ -640,6 +640,10 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 .desk-head { display: flex; align-items: center; justify-content: space-between; padding-left: 4px; }
 .desk-head .wordmark { margin: 0 auto 0 0; font-size: 20px; }
 .desk-head .icon-btn { width: 34px; }
+.update-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface-brand-subtle); box-shadow: inset 0 0 0 1px var(--line-brand); color: var(--fg-primary); }
+.update-note[hidden] { display: none; }
+.update-acts { display: flex; gap: 6px; }
+.update-note .btn { text-decoration: none; }
 .desk-usage { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
 .du { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--fg-secondary); }
 .du .icon { width: 14px; height: 14px; flex: none; }

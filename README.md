@@ -12,8 +12,8 @@ from another device. Local sessions use ConPTY on Windows and tmux on Linux and 
 
 ## Windows desktop preview (x64)
 
-[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.3/Domus-Setup.exe)
-or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.3).
+[Download Domus-Setup.exe](https://github.com/manig235/domus/releases/download/v0.2.0-beta.4/Domus-Setup.exe)
+or [get the portable ZIP and checksums](https://github.com/manig235/domus/releases/tag/v0.2.0-beta.4).
 The preview is unsigned. Windows may show a publisher warning.
 
 1. Run the installer for your Windows account, or extract the entire portable ZIP and open `Domus.exe`.
@@ -26,6 +26,9 @@ The preview is unsigned. Windows may show a publisher warning.
 Python and the terminal runtime are bundled. You can use the app without Conda, WSL, SSH, Tailscale
 or another computer. Live sessions survive closing a browser tab and end when you quit the launcher.
 The private browser link grants access to your terminal. Keep it private.
+
+Domus checks GitHub Releases at startup and every 6 hours. When a newer Windows release exists, it shows
+**Download** for the new installer and **Later** to skip that version. The check sends no personal data.
 
 Use Terminal to answer permission questions and switch models in a running session.
 Reader and Language Coach are unavailable in this Windows preview.
