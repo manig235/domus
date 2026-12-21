@@ -70,4 +70,16 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
         config.side_effect = server.HTTPException(404, "Unknown coach")
         assert server.with_feedback(messages, True, "bad")[0]["fb"]["error"]
         assert model.call_count == 1
+
+    # the shared coach choice: unset until a device reports it, then every device reads it back
+    assert server.coach_active() is None and server.api_sessions()["coach"] is None
+    saved = server.save_coach(default)["id"]
+    assert server.set_coach_active(server.CoachActive(on=True, coach=saved)) == {"on": True, "coach": saved}
+    assert server.api_sessions()["coach"] == {"on": True, "coach": saved}
+    assert json.loads(server.COACH_ACTIVE.read_text())["coach"] == saved
+    try:
+        server.set_coach_active(server.CoachActive(on=True, coach="0" * 64))
+        raise AssertionError("unknown coach accepted")
+    except server.HTTPException as exc:
+        assert exc.status_code == 404
 print("check_coach_flow: ok")

@@ -28,7 +28,7 @@ async function open(browser, viewport, opts = {}) {
     if (p.startsWith("/api/linux/") && st.offline) return route.fulfill({status:502, json:{detail:st.state?.detail || "Linux server unreachable."}});
     if (p === "/api/sessions") return route.fulfill({json:{sessions:local, windowsLocal:true, projectNames:{}, home:"C:\\Users\\me", linuxServer:st.linux, linuxState:st.linux ? st.state : null}});
     if (p === "/api/linux/sessions" && req.method() === "POST") return route.fulfill({json:{name:req.postDataJSON().name}});
-    if (p === "/api/linux/sessions" && req.method() === "GET") return route.fulfill({json:{sessions:remote, projectNames:{"~/domus":"Domus"}, shareHost:"100.64.0.7"}});
+    if (p === "/api/linux/sessions" && req.method() === "GET") return route.fulfill({json:{sessions:remote, projectNames:{"~/domus":"Domus"}, shareHost:"100.64.0.7", coach:{on:true, coach:""}}});
     if (p === "/api/history") return route.fulfill({json:{folders:[past("C:\\Users\\me\\Research", "11111111-1111-4111-8111-111111111111", "Lecture outline")]}});
     if (p === "/api/linux/history") return route.fulfill({json:{folders:[past("~/domus", "22222222-2222-4222-8222-222222222222", "Proxy design"),
       past("~/papers", "33333333-3333-4333-8333-333333333333", "Read the survey"), {cwd:"Windows PC", mtime:now, total:1, items:[]}]}});
@@ -51,7 +51,6 @@ async function open(browser, viewport, opts = {}) {
     window.WebSocket = class { constructor(u) { window.wsUrls.push(u); this.readyState = 0; } send() {} close() {} };
     window.WebSocket.OPEN = 1;
     localStorage.setItem("setupDismissed", "1");
-    localStorage.setItem("englishFb", "1");
   });
   await page.goto("http://domus.test/");
   return {page, errors, seen, st};
@@ -72,6 +71,7 @@ async function open(browser, viewport, opts = {}) {
     assert.equal(await page.textContent("#desk-linux-val"), "Connected");
     assert.equal(await page.isVisible("#desk-share"), true);
     assert.equal(await page.isVisible("#desk-fb"), true, "Language Coach row while a Linux server is set");
+    assert.equal(await page.textContent("#desk-coach-status"), "On", "follows the Linux server's coach choice");
     assert.equal(await page.textContent("#desk-share-val"), "100.64.0.7", "the Linux server's reported Tailscale IPv4");
     assert.equal(await page.isVisible("#desk-browser"), false, "only in Domus.exe's own window");
     await page.waitForFunction(() => document.querySelector("#desk-usage").textContent.includes("Linux server"));

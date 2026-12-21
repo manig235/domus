@@ -422,7 +422,7 @@ def api_sessions():
     if WINDOWS:
         result.update(windowsLocal=True, home=str(HOME), linuxServer=linux_target(), linuxState=linux_state())
     else:
-        result["shareHost"] = share_host()
+        result.update(shareHost=share_host(), coach=coach_active())
     return result
 
 
@@ -2294,6 +2294,42 @@ def load_coach(coach: str) -> CoachSettings:
     if hashlib.sha256(data.encode()).hexdigest() != coach:
         raise HTTPException(500, "Coach configuration is invalid.")
     return CoachSettings.model_validate_json(data)
+
+
+# The coach switch and settings id live on the server, so every device follows one choice (user decision 2026-12-21).
+COACH_ACTIVE = PROFILE_ROOT.parent / "coach-active.json"
+_coach_active = _load_json(COACH_ACTIVE)
+_coach_active_lock = threading.Lock()
+
+
+class CoachActive(BaseModel):
+    on: bool = Field(strict=True)
+    coach: str = Field("", pattern=r"^([a-f0-9]{64})?$")
+
+
+def coach_active() -> dict | None:
+    """None until some device has reported its choice, so the first one sets it instead of being switched off."""
+    return {"on": _coach_active.get("on") is True, "coach": _coach_active.get("coach") or ""} if _coach_active else None
+
+
+@app.post("/api/coach/active")
+def set_coach_active(body: CoachActive):
+    global _coach_active
+    if WINDOWS:
+        raise HTTPException(400, "Language Coach is unavailable in the Windows preview.")
+    if body.coach:
+        load_coach(body.coach)  # 404 for an unknown configuration
+    data = body.model_dump()
+    with _coach_active_lock:
+        try:
+            COACH_ACTIVE.parent.mkdir(parents=True, exist_ok=True)
+            temp = COACH_ACTIVE.with_suffix(".tmp")
+            temp.write_text(json.dumps(data), encoding="utf-8")
+            temp.replace(COACH_ACTIVE)
+        except OSError as exc:
+            raise HTTPException(500, "Could not save the coach choice.") from exc
+        _coach_active = data
+    return data
 
 
 @app.get("/api/coach")

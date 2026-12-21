@@ -357,7 +357,8 @@ setupStart.addEventListener("click", () => {
 /* ------------------------------------------------------------ home */
 async function loadSessions() {
   try {
-    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", linuxState = null, home = "", shareHost: autoShare = "" } = await api("/api/sessions");
+    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", linuxState = null, home = "", shareHost: autoShare = "", coach: sharedCoach } = await api("/api/sessions");
+    if (!local) syncCoach(sharedCoach);
     if (local) showWindowsTools();
     state.linuxState = linuxState;
     state.shareHost = autoShare;
@@ -372,6 +373,7 @@ async function loadSessions() {
         names = Object.fromEntries(Object.entries(r.projectNames || {}).map(([k, v]) => [LX + k, v]));
         state.linuxOffline = "";
         state.linuxShare = r.shareHost || "";
+        syncCoach(r.coach);
       } catch (err) {
         state.linuxOffline = err.message;
         remote = state.sessions.filter((s) => s.pc); // keep panes on Linux sessions while it's unreachable
@@ -1893,6 +1895,19 @@ function updateCoachChats() {
 
 function setFb(on) {
   localStorage.setItem("englishFb", on ? "1" : "0");
+  updateCoachChats();
+  coachChanged = Date.now();
+  api(coachApi("/api/coach/active"), { method: "POST", body: JSON.stringify({ on, coach: coachId() }) }).catch(() => {});
+}
+
+// every device follows the coach choice kept on the (Linux) server
+let coachChanged = 0;
+function syncCoach(shared) {
+  if (shared === undefined || Date.now() - coachChanged < 10000) return; // an older server, or our own change is still on its way
+  if (shared === null) { if (fbOn()) setFb(true); return; } // nothing shared yet: this device's choice becomes it
+  if (shared.on === fbOn() && shared.coach === coachId()) return;
+  localStorage.setItem(COACH_KEY, shared.coach);
+  localStorage.setItem("englishFb", shared.on ? "1" : "0");
   updateCoachChats();
 }
 
