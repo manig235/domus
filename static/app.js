@@ -421,7 +421,7 @@ function sessionMenu(name) {
     desc: s ? `${s.path} · ${s.command}` : "",
     items: [
       { icon: I.open, label: "Open", onClick: () => openSession(name) },
-      ...(windowsLocal ? [] : [coachMenuItem()]),
+      ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
       { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
     ],
@@ -1781,7 +1781,7 @@ class Sess {
     if (!force && sel && !sel.isCollapsed && chat.contains(sel.anchorNode)) return;
     // unchanged transcripts are cheap, but there's no need to ask every second while idle
     if (!force && ++this.chatTick % 2 && !this.subInfo?.running && !(state.sessions.find((s) => s.name === name)?.status?.state === "running")) return;
-    const coach = chatCoach(past);
+    const coach = chatCoach(past, name);
     this.chatBusy = true;
     try {
       const url = past
@@ -1794,7 +1794,7 @@ class Sess {
         query.set("coach", coach);
       }
       const data = await api(`${url}?${query}`);
-      if (name !== this.name || past !== this.past || this.mode !== "chat" || coach !== chatCoach(past)) return;
+      if (name !== this.name || past !== this.past || this.mode !== "chat" || coach !== chatCoach(past, name)) return;
       const stick = force || atBottom(chat);
       this.renderFoot(data.status, data.choices);
       if (past?.sub) this.subInfo = data.sub || this.subInfo;
@@ -1819,11 +1819,11 @@ class Sess {
       this.hooks.chatLoaded?.();
     } catch (err) {
       // the status pill covers live sessions; a past one has nothing else to show the error
-      if (past && past === this.past && coach === chatCoach(past)) this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">Can't open this conversation</div><div class="t-body2">${esc(err.message)}</div></div>`;
+      if (past && past === this.past && coach === chatCoach(past, name)) this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">Can't open this conversation</div><div class="t-body2">${esc(err.message)}</div></div>`;
     }
     finally {
       this.chatBusy = false;
-      if (name === this.name && past === this.past && coach !== chatCoach(past)) this.loadChat(true);
+      if (name === this.name && past === this.past && coach !== chatCoach(past, name)) this.loadChat(true);
     }
   }
 }
@@ -1850,7 +1850,9 @@ const COACH_KEY = "languageCoachId";
 const coachId = () => localStorage.getItem(COACH_KEY) || "";
 const fbOn = () => localStorage.getItem("englishFb") === "1";
 const coachState = () => fbOn() ? "On" : "Off";
-const chatCoach = (past) => !windowsLocal && fbOn() && !past?.sub ? coachId() : null;
+// Windows app: the coach runs on the Linux server, so only Linux sessions get feedback
+const chatCoach = (past, name) => (!windowsLocal || (past ? past.pc : onLinux(name))) && fbOn() && !past?.sub ? coachId() : null;
+const coachApi = (path) => pcApi(windowsLocal, path);
 const coachDialog = $("#coach-dialog");
 const coachForm = $("#coach-form");
 const coachFields = $("#coach-fields");
@@ -1913,7 +1915,7 @@ async function openCoach() {
   coachRequest = new AbortController();
   const { signal } = coachRequest;
   const id = coachId();
-  const getSettings = (coach) => api(`/api/coach?${new URLSearchParams({ coach })}`, { signal });
+  const getSettings = (coach) => api(coachApi(`/api/coach?${new URLSearchParams({ coach })}`), { signal });
   renderCoachState();
   coachFields.disabled = true;
   coachFields.hidden = true;
@@ -1999,7 +2001,7 @@ coachForm.addEventListener("submit", async (e) => {
   coachSubmit.disabled = true;
   setCoachStatus("Saving coach settings…");
   try {
-    const { id } = await api("/api/coach", { method: "POST", body: JSON.stringify(settings), signal });
+    const { id } = await api(coachApi("/api/coach"), { method: "POST", body: JSON.stringify(settings), signal });
     if (signal.aborted || !coachDialog.open) return;
     localStorage.setItem(COACH_KEY, id);
     setFb(true);
@@ -2190,7 +2192,7 @@ $("#btn-term-more").addEventListener("click", () => {
           });
         },
       },
-      ...(windowsLocal ? [] : [coachMenuItem()]),
+      ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
       { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
     ],
@@ -3728,7 +3730,7 @@ const autoShareHost = () => (linuxServer ? state.linuxShare || linuxHost() : sta
 const shareHost = () => localStorage.getItem("shareHost") || autoShareHost();
 function renderShareHost() {
   $("#desk-share-val").textContent = shareHost();
-  if (windowsLocal) $("#desk-share").style.display = linuxServer ? "" : "none"; // native: only Linux files need it
+  if (windowsLocal) $("#desk-share").style.display = $("#desk-fb").style.display = linuxServer ? "" : "none"; // native: only Linux files and the Linux coach need these
 }
 // native Windows app: the Linux Domus listed next to this PC's sessions, reached over SSH (the local server keeps the tunnel)
 const LINUX_WORDS = { connected: "Connected", connecting: "Connecting", key: "SSH key needed", offline: "Offline" };

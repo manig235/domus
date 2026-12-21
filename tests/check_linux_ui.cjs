@@ -51,6 +51,7 @@ async function open(browser, viewport, opts = {}) {
     window.WebSocket = class { constructor(u) { window.wsUrls.push(u); this.readyState = 0; } send() {} close() {} };
     window.WebSocket.OPEN = 1;
     localStorage.setItem("setupDismissed", "1");
+    localStorage.setItem("englishFb", "1");
   });
   await page.goto("http://domus.test/");
   return {page, errors, seen, st};
@@ -70,6 +71,7 @@ async function open(browser, viewport, opts = {}) {
     assert.equal(await page.locator(`${side} .ds`).count(), 2, "the Linux server's Windows-PC session is left out");
     assert.equal(await page.textContent("#desk-linux-val"), "Connected");
     assert.equal(await page.isVisible("#desk-share"), true);
+    assert.equal(await page.isVisible("#desk-fb"), true, "Language Coach row while a Linux server is set");
     assert.equal(await page.textContent("#desk-share-val"), "100.64.0.7", "the Linux server's reported Tailscale IPv4");
     assert.equal(await page.isVisible("#desk-browser"), false, "only in Domus.exe's own window");
     await page.waitForFunction(() => document.querySelector("#desk-usage").textContent.includes("Linux server"));
@@ -77,7 +79,7 @@ async function open(browser, viewport, opts = {}) {
     // open the Linux session: chat and terminal go through the proxy
     await page.click(`${side} .ds[data-name="linux:work"] [data-open]`);
     await page.getByText("Hi, this is the Linux session.").first().waitFor();
-    assert.ok(seen.some((s) => s.startsWith("GET /api/linux/sessions/work/chat")), seen.join("\n"));
+    assert.ok(seen.some((s) => s.startsWith("GET /api/linux/sessions/work/chat") && s.includes("fb=1")), "Linux chat asks the Linux coach\n" + seen.join("\n"));
     await page.waitForFunction(() => window.wsUrls.some((u) => u.includes("/ws/linux/work?")));
     // and the past conversations of a Linux folder
     await page.click(`${side} .pc[data-pc="linux"] .dg[data-dir="linux:~/papers"] [data-fold]`);
