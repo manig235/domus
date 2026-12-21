@@ -252,7 +252,7 @@ def list_sessions() -> list[dict]:
         "#{%s}" % k
         for k in (
             "session_name", "session_windows", "session_attached", "session_activity",
-            "session_created", "pane_current_path", "pane_current_command", "@agent", "@model", "@effort", "@profile",
+            "session_created", "pane_current_path", "pane_current_command", "@agent", "@model", "@effort", "@profile", "pane_pid",
         )
     )
     out = run(TMUX, "list-sessions", "-F", fmt)
@@ -262,9 +262,9 @@ def list_sessions() -> list[dict]:
     labels = None
     for line in out.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) != 11:
+        if len(parts) != 12:
             continue
-        name, windows, attached, activity, created, path, cmd, agent, model, effort, profile = parts
+        name, windows, attached, activity, created, path, cmd, agent, model, effort, profile, pid = parts
         if profile and labels is None:
             labels = {p["id"]: p["label"] for p in list_profiles(include_hidden=True)}
         sessions.append({
@@ -280,6 +280,7 @@ def list_sessions() -> list[dict]:
             "effort": effort,
             "profile": profile,
             "profileLabel": labels.get(profile, "") if labels else "",
+            "pid": int(pid or 0),
         })
     sessions.sort(key=lambda s: s["activity"], reverse=True)
     return sessions
@@ -1196,6 +1197,37 @@ def remember_transcript(name: str, path: str) -> None:
         pass
 
 
+def open_transcript(pid: int, agent: str, root: Path) -> Path | None:
+    """The conversation file the CLI under this tmux pane has open: codex keeps its rollout open,
+    agy its presence/<conversation id>.lock."""
+    found, todo, seen = [], [pid] if pid else [], set()
+    while todo and len(seen) < 200:
+        p = todo.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        try:
+            for c in Path(f"/proc/{p}/task").glob("*/children"):
+                todo += [int(x) for x in c.read_text().split()]
+            fds = list(Path(f"/proc/{p}/fd").iterdir())
+        except (OSError, ValueError):
+            continue
+        for fd in fds:
+            try:
+                f = Path(os.readlink(fd))
+            except OSError:
+                continue
+            if agent == "gemini" and f.suffix == ".lock" and f.parent == root.parent / "presence" and ID_RE.match(f.stem):
+                f = root / f"{f.stem}.db"
+            elif not (agent == "codex" and f.name.startswith("rollout-") and f.suffix == ".jsonl" and under(f, root)):
+                continue
+            try:
+                found.append((f.stat().st_mtime, f))
+            except OSError:
+                pass
+    return max(found)[1] if found else None
+
+
 def transcript_for(pane: dict) -> Path | None:
     win = pane.get("host") == "windows"
     projects, codex_root, agy_dir = cli_dirs(win)
@@ -1210,6 +1242,11 @@ def transcript_for(pane: dict) -> Path | None:
             agy_dir = d
     known = None if win else _transcripts.get(pane["name"])
     root = {"codex": codex_root, "gemini": agy_dir / "conversations"}.get(agent, projects)
+    if agent in ("codex", "gemini") and not win:
+        # several sessions in one folder: the file this pane's own CLI holds open is the only exact answer
+        held = open_transcript(pane.get("pid", 0), agent, root)
+        if held:
+            return held
     # shortcut: a codex session started with resume keeps that rollout even after /new in it; upgrade if that bites
     if known and under(Path(known), root):
         # SessionStart (new session, /clear) names the file before Claude writes it: show an empty chat, not the old one
@@ -1396,8 +1433,7 @@ def _touched_since(f: Path | None, since: float) -> bool:
 def codex_rollout(cwd: str, since: float = 0, root: Path | None = None) -> Path | None:
     """Newest Codex CLI rollout started in cwd (last 8 day folders only, for speed).
 
-    shortcut: two codex tmux sessions in the same folder both show the newest rollout; upgrade if codex
-    ever exposes its thread id to the tmux pane (env var or hook).
+    Fallback when open_transcript finds nothing: it can't tell two sessions in one folder apart.
     """
     root = root or CODEX_SESSIONS
     key = (root, cwd)
@@ -1551,7 +1587,7 @@ def agy_mtime(db: Path) -> float:
 def agy_conversation(cwd: str, since: float = 0, d: Path | None = None) -> Path | None:
     """agy's own record of the newest conversation in cwd.
 
-    shortcut: two agy sessions in one folder both show the newest conversation; upgrade if agy exposes its id to the pane.
+    Fallback when open_transcript finds nothing (agy not running yet): it can't tell two sessions in one folder apart.
     """
     d = d or AGY_DIR
     last = _load_json(d / "cache" / "last_conversations.json")

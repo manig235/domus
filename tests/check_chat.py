@@ -618,3 +618,18 @@ with tempfile.TemporaryDirectory() as root:
             raise AssertionError("Remote Explorer launch")
         launch.assert_not_called()
 print("check_chat: ok (transcript and project labels)")
+
+# ---- the transcript a pane's own CLI holds open wins over "newest in the folder"
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d) / "conversations"
+    (Path(d) / "presence").mkdir()
+    root.mkdir()
+    cid = "c19923e3-f8b5-4c65-9cf1-ee95a766ac72"
+    (root / f"{cid}.db").touch()
+    (root / "rollout-x.jsonl").touch()
+    with open(Path(d) / "presence" / f"{cid}.lock", "w"), open(root / "rollout-x.jsonl"):
+        assert server.open_transcript(os.getpid(), "gemini", root) == root / f"{cid}.db"
+        assert server.open_transcript(os.getpid(), "codex", root) == root / "rollout-x.jsonl"
+    assert server.open_transcript(os.getpid(), "gemini", root) is None
+    assert server.open_transcript(0, "codex", root) is None
+print("open transcript ok")
