@@ -447,6 +447,80 @@ def share_host() -> str:
     return _share[1]
 
 
+# PCs agents drive with the `pc` CLI (~/agent-memory/tools/pc); Domus only shows and sets its state.
+PC_BIN = str(HOME / ".local" / "bin" / "pc")
+PC_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")  # tailnet names; never lets a value reach ssh as an option
+_waking: dict[str, float] = {}
+
+
+def pc_name(name: str) -> str:
+    name = name.lower()
+    if not PC_NAME.match(name):
+        raise HTTPException(400, "Unknown PC name.")
+    return name
+
+
+def pc_run(*args: str, timeout: float = 15) -> str:
+    if WINDOWS:
+        raise HTTPException(404, "PCs are managed on the Linux server.")
+    try:
+        out = run(PC_BIN, *args, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HTTPException(500, "The pc command is not available.") from exc
+    if out.returncode:
+        raise HTTPException(400, out.stderr.strip().removeprefix("pc: ") or "pc failed")
+    return out.stdout
+
+
+@app.get("/api/pcs")
+def api_pcs():
+    st = json.loads(pc_run("status", "--json"))
+    now = time.time()
+    for p in st["pcs"]:
+        p["waking"] = not p["online"] and now - _waking.get(p["name"], 0) < 200
+    return st
+
+
+class PcDefault(BaseModel):
+    name: str | None = None
+
+
+@app.post("/api/pcs/default")
+def api_pcs_default(body: PcDefault):
+    pc_run("use", pc_name(body.name) if body.name else "none")
+    return api_pcs()
+
+
+class PcMac(BaseModel):
+    mac: str = ""
+
+
+@app.post("/api/pcs/{name}/mac")
+def api_pcs_mac(name: str, body: PcMac):
+    mac = body.mac.strip()
+    if mac and not re.fullmatch(r"[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}", mac):
+        raise HTTPException(400, "Use a MAC address like AA:BB:CC:DD:EE:FF.")
+    pc_run(pc_name(name), "mac", mac or "none")
+    return api_pcs()
+
+
+@app.post("/api/pcs/{name}/wake")
+def api_pcs_wake(name: str):
+    name = pc_name(name)
+    if WINDOWS:
+        raise HTTPException(404, "PCs are managed on the Linux server.")
+    if not any(p["name"] == name and p["mac"] for p in json.loads(pc_run("status", "--json"))["pcs"]):
+        raise HTTPException(400, "Add this PC's MAC address first.")
+    # `pc wake` waits up to 3 minutes for the PC; the page polls /api/pcs instead of holding the request.
+    try:
+        subprocess.Popen([PC_BIN, "wake", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as exc:
+        raise HTTPException(500, "The pc command is not available.") from exc
+    _waking[name] = time.time()
+    return api_pcs()
+
+
 @app.get("/api/accounts")
 def api_accounts():
     return {"accounts": cswap_accounts()}
