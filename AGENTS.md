@@ -15,21 +15,21 @@ Grep each diff for these before you push.
 - **Service:** the systemd user service `domus`, which runs `.venv/bin/python server.py` from this checkout on 127.0.0.1:8420. It is published over Tailscale with `tailscale serve`.
 - **Sessions:** new sessions launch through `cswap run`, because the user switches between several Claude accounts with claude-swap. That is also why Claude Code Remote Control was rejected.
 - **Running the tests:**
-  - `.cjs` tests need Playwright. Run them with `NODE_PATH=/home/manig/etl-android/desktop/ui/node_modules node tests/<name>.cjs`.
+  - `.cjs` tests need Playwright. Run them with `NODE_PATH=/home/manig/10_Projects/etl-android/desktop/ui/node_modules node tests/<name>.cjs`.
   - Python checks need the Domus venv, either `.venv/bin/python` or `~/.local/share/uv/tools/domus-agents/bin/python`.
 
 ## Ship routine
 
 After a change, finish the whole loop without asking. Why: the user once had to ask separately for the push and the APK.
 
-1. If Android code changed, run `android/build.sh`. It copies the APK to `~/shared`.
+1. If Android code changed, run `DOMUS_SHARED=~/00_Inbox android/build.sh`. It copies the APK to `~/00_Inbox`.
 2. If server or web code changed, run `systemctl --user restart domus`.
 3. Commit and push.
 
 ## Windows release
 
 - The version lives only in `WINDOWS_VERSION` in `server.py`; `windows/build.ps1` passes it to Inno Setup. Bump it before a release.
-- Build: `gh workflow run windows.yml --ref <branch>`, download the `Domus-Windows` artifact, then `gh release create v<version> --prerelease --target <full sha>` with the exe, ZIP and SHA256SUMS. Point the README download links at the new tag. Copy `Domus-Setup.exe` to `~/shared`.
+- Build: `gh workflow run windows.yml --ref <branch>`, download the `Domus-Windows` artifact, then `gh release create v<version> --prerelease --target <full sha>` with the exe, ZIP and SHA256SUMS. Point the README download links at the new tag. Copy `Domus-Setup.exe` to `~/00_Inbox`.
 - Native Windows Domus shows an update notice from the GitHub releases list (not `/releases/latest`: every Windows release is a pre-release).
 - **Linux server in the Windows app** (user decision 2026-12-20: one sidebar, both PCs; the PC is the top-level section, folders inside). The local server proxies `/api/linux/*` and `/ws/linux/<name>` to the server in `linux-server.json` (app data folder), as a server-side client: no browser Origin/Cookie forwarded, no redirects followed. In the page, Linux sessions are `linux:<name>`, folders `linux:<cwd>`, past items carry `pc: "linux"`; `api()` rewrites `/api/sessions/linux%3A…`. Linux files open over `\\<Windows share>\home`. Linux SSE notifications are not bridged. Language Coach runs only on Linux (`/api/coach` refuses on Windows), so in the Windows app it applies to Linux sessions and its settings go to `/api/linux/coach`; local sessions get none. The coach on/off and settings id are kept on the Linux server (`coach-active.json`, `coach` in `/api/sessions`), and every device follows them (user decision 2026-12-21: per-device coach settings were unintuitive). The first device to report sets them, so existing phones keep their choice.
 - **SSH to the Linux server** (user decision 2026-12-20: typing `https://<host>.ts.net` was unintuitive; connect like VS Code Remote-SSH). `linux-server.json` holds `{"ssh": "user@host[:port]"}` (or a legacy `{"url"}`). `Tunnel` in `server.py` runs `ssh.exe -N -L 127.0.0.1:<free port>:127.0.0.1:8420` with BatchMode, restarts with backoff, and stops retrying on "Permission denied" (state `key`, the sidebar's **Set up key**: ssh-keygen + one visible ssh console that appends the key). Linux needs no change: tunneled requests arrive on its loopback with a `127.0.0.1:<port>` Host and no proxy headers, which `authorized()` already admits as local, so the SSH login is the authentication. Keep the proxy from adding `X-Forwarded-*`/`Tailscale-*` headers or a non-loopback Host, or Linux will refuse it. Pitfall: the tunnel's local port is reachable by other Windows users on the same PC (same as Remote-SSH).
@@ -41,7 +41,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 - **UI:** follow Wanted Montage (montage.wanted.co.kr/docs/components; token values are in github wanteddev/montage-web, packages/theme). The user named it as the design baseline.
 - **Composer:** use the normal composer for replies, and show steering choices only when a message is waiting. Why: the user wants to write without having to work out the agent's current input mode.
 - **Project links:** offer VS Code and SumatraPDF for them. Why: the user wants to work on the original file without downloading a second copy.
-- **Files view** (`#/f`): it lists `~/shared` and polls it every 2 s, and the phone can upload into it. Why: browsing Samba with Samsung My Files refreshed too slowly. Use this view to move files to the phone.
+- **Files view** (`#/f`): it lists `DOMUS_SHARED` (default `~/shared`; `~/00_Inbox` on this server, set in a systemd drop-in) and polls it every 2 s, and the phone can upload into it. Why: browsing Samba with Samsung My Files refreshed too slowly. Use this view to move files to the phone.
 - **APK:**
   - `android/` is a WebView wrapper with no Gradle. `build.sh` runs javac → d8 → aapt2 → apksigner, with the JDK at `~/.local/jdk`.
   - Keep `release.keystore`, or updates won't install over the old app.
@@ -77,6 +77,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 - **Windows build folder (fixed 2026-12-20):** never stage the package in `build/domus`. PyInstaller works in `build/Domus`, which is the same folder on case-insensitive Windows, and `--clean` wiped the code. The frozen app then showed an import-error dialog that hung CI. `build.ps1` uses `src-build/`.
 
 - **Other field wiped (fixed 2026-12-20):** `renderFoot` compared raw `innerHTML`. `esc()`'s `&#39;` never round-trips, so any prompt with an apostrophe re-rendered the choice card on every poll and wiped the Other field mid-typing. Compare serialized forms instead.
+- **Coach settings files:** never edit `~/.config/domus/coaches/<id>.json` by hand, for example when moving the report folder. The name is the SHA-256 of the content, so an edited file is rejected with a 500 and feedback stops. Change the folder in the Language Coach dialog.
 - **Dead sockets:** `send()` drops input silently when the WebSocket isn't open, which is common on the phone after sleep. Keep the user's text instead of clearing the box.
 - **Taildrop:** it needs sudo, because no operator is set.
 

@@ -3068,7 +3068,7 @@ async function pickSessionForShare() {
   }
   menu({
     title: "Send to which session?",
-    desc: n ? `${n} file${n > 1 ? "s" : ""} saved to ~/inbox` : "",
+    desc: n ? `${n} file${n > 1 ? "s" : ""} saved` : "",
     items: state.sessions.map((s) => ({
       icon: s.command === "claude" ? I.sparkle : I.terminal,
       label: s.name, desc: `${s.path} · ${s.command}`,
