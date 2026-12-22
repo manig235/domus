@@ -16,6 +16,7 @@ const I = {
   more: svg('<circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/>'),
   clip: svg('<path d="M20.5 11.2l-8.3 8.3a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>'),
   send: svg('<path d="M12 19V5.5M6 11l6-6 6 6"/>', 'stroke-width="2.2"'),
+  moon: svg('<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>'),
   terminal: svg('<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 10l3 2.5-3 2.5M13 15.5h4"/>'),
   sparkle: svg('<path d="M12 3.5l1.7 5.2 5.3 1.8-5.3 1.8L12 17.5l-1.7-5.2L5 10.5l5.3-1.8z" fill="currentColor" stroke="none"/><path d="M18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor" stroke="none"/>'),
   fontDown: svg('<path d="M3.5 18l4-11 4 11M5 14h5"/><path d="M15 12.5h6"/>'),
@@ -385,6 +386,7 @@ async function loadSessions() {
     state.projectNames = { ...projectNames, ...names };
     state.sessions = [...sessions, ...remote];
     for (const s of openSessions()) s.showRewrite();
+    if (!desk.on) markSeen();
     if (desk.built) {
       const live = new Set(sessions.map((s) => s.name));
       let changed = false;
@@ -423,12 +425,43 @@ function sessionMenu(name) {
     desc: s ? `${s.path} · ${s.command}` : "",
     items: [
       { icon: I.open, label: "Open", onClick: () => openSession(name) },
+      ...awayMenuItem(name),
       ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
       { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
     ],
   });
 }
+
+function awayMenuItem(name) {
+  const s = state.sessions.find((x) => x.name === name);
+  if (agentOf(s) !== "claude" || s.host || (windowsLocal && !onLinux(name))) return [];
+  return [{
+    icon: I.moon, label: `Away: ${s.away ? "On" : "Off"}`,
+    desc: "Claude keeps going until it needs your decision",
+    onClick: async () => {
+      try {
+        const { away } = await api(`/api/sessions/${encodeURIComponent(name)}/away`, { method: "POST", body: JSON.stringify({ on: !s.away }) });
+        toast(away ? "Away is on" : "Away is off", "positive");
+        loadSessions();
+      } catch (err) { toast(err.message, "negative"); }
+    },
+  }];
+}
+
+// Tell the server the user looked at a finished or waiting session, so its alert isn't repeated.
+let seenKey = "";
+function markSeen() {
+  const name = desk.on ? desk.panes[desk.focused]?.s.name : state.current;
+  const st = state.sessions.find((s) => s.name === name)?.status;
+  if (document.visibilityState !== "visible" || !st || !["done", "waiting"].includes(st.state)) return;
+  const key = `${name} ${st.ts}`;
+  if (key === seenKey) return;
+  seenKey = key;
+  api(`/api/sessions/${encodeURIComponent(name)}/seen`, { method: "POST", body: JSON.stringify({ ts: st.ts }) }).catch(() => { seenKey = ""; });
+}
+// A desktop window can stay open with nobody there, so only input counts; on a phone the screen being on is enough.
+for (const type of ["click", "keydown", "wheel"]) document.addEventListener(type, markSeen, { passive: true });
 
 function confirmKill(name) {
   menu({
@@ -2207,6 +2240,7 @@ $("#btn-term-more").addEventListener("click", () => {
           });
         },
       },
+      ...awayMenuItem(name),
       ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
       { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
@@ -3620,7 +3654,7 @@ function groupsHTML(shown, pastShown, phone) {
     const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? `${s.attached} attached` : "Attached"}</span>` : "";
     const preview = phone && st?.message && (st.state === "done" || st.state === "waiting") ? `<span class="preview">${esc(st.message)}</span>` : "";
     return `<div class="ds${shown.has(s.name) ? " shown" : ""}${desk.alerts.has(s.name) ? " alert" : ""}"${drag} data-name="${esc(s.name)}">
-      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${winBadge(s)}${where}${att}</span>${s.host ? `<span class="desc">${esc(s.path)}</span>` : AGENT_NAMES[agent] ? (s.model || s.effort ? `<span class="desc">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") : `<span class="desc">${esc(agent || s.command)}</span>`}${preview}</button>
+      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${s.away ? `<span class="agent-ic" role="img" aria-label="Away" title="Away: Claude keeps going until it needs your decision">${I.moon}</span>` : ""}${winBadge(s)}${where}${att}</span>${s.host ? `<span class="desc">${esc(s.path)}</span>` : AGENT_NAMES[agent] ? (s.model || s.effort ? `<span class="desc">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") : `<span class="desc">${esc(agent || s.command)}</span>`}${preview}</button>
       ${s.host ? "" : `<button type="button" class="icon-btn" data-rename aria-label="Rename ${esc(s.name)}" title="Rename">${I.edit}</button>`}
       <button type="button" class="icon-btn" data-more aria-label="Options for ${esc(s.name)}">${I.more}</button>
     </div>`;

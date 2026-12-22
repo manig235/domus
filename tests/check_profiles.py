@@ -112,7 +112,7 @@ class Profiles(unittest.TestCase):
         pid = self.codex["id"]
         server.api_profile_rename(pid, server.ProfileLabel(label="Renamed"))
         server.api_profile_delete(pid)
-        line = "\t".join(["work", "1", "0", "2", "1", str(self.root), "codex", "codex", "", "", pid, "0"])
+        line = "\t".join(["work", "1", "0", "2", "1", str(self.root), "codex", "codex", "", "", pid, "", "0"])
         with patch.object(server, "run", return_value=subprocess.CompletedProcess([], 0, line + "\n")):
             pane, = server.list_sessions()
         self.assertEqual((pane["profile"], pane["profileLabel"]), (pid, "Renamed"))

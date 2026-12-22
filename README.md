@@ -218,6 +218,13 @@ message (+ Enter) fills it in. "See options" (terminal) and Esc stay as fallback
 even before the first transcript exists. Review the folder path before choosing **Yes, I trust this folder**
 or **No, exit**. If the CLI uses a different prompt format, open Terminal to review it.
 
+**Away.** In a Claude session's ⋯ menu, turn on **Away** before you leave. When Claude stops halfway through work you
+already asked for, a small model (Haiku, on your Claude account) sends it back to work, up to 5 times per message. It
+stops for real choices and for paying, deleting, sending or publishing. The final alert lists what was continued.
+It needs `notify_hook.py` as a Claude Code Stop hook with a 60-second timeout, so the packaged launcher can't use it.
+
+**Missed alerts.** An alert you haven't looked at or answered is sent once more after 10 minutes.
+
 **Subagents.** Above a session's chat (phone and desktop), a scrollable row of bubbles shows the subagents of the
 conversation it shows: task, Running (live dot) or Done, model · effort. A bubble stays 10 minutes after its subagent
 finishes. Claude: `~/.claude/projects/<proj>/<session id>/subagents/agent-<id>.meta.json` (+ `.jsonl`), nested ones too;

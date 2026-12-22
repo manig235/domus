@@ -4,8 +4,8 @@
 Stop, AfterAgent / Notification(permission) -> phone notification + dashboard status;
 UserPromptSubmit, PostToolUse, BeforeAgent -> dashboard "running" only (no notification).
 
-Only fires inside tmux. Configured in ~/.claude/settings.json and ~/.gemini/settings.json;
-prints nothing and never blocks the agent.
+Only fires inside tmux. Configured in ~/.claude/settings.json and ~/.gemini/settings.json. Prints nothing, except on
+a Claude Stop in a session set to Away, where the server may send Claude back to work (give Stop a 60 s timeout).
 """
 import json
 import os
@@ -75,10 +75,11 @@ def main() -> None:
     except ValueError:
         data = {}
     event = data.get("hook_event_name", "")
-    if event == "Stop":
-        if data.get("stop_hook_active"):
-            return
+    prompt, judge = "", False
+    if event == "Stop":  # also when a Stop hook continued the turn: the real end must reach the phone
         kind = "stop"
+        # not for a `claude -p` that an agent runs in this pane, nor while a background task will wake Claude anyway
+        judge = os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "cli" and not data.get("background_tasks")
         message = data.get("last_assistant_message") or last_assistant_text(data.get("transcript_path", ""))
     elif event == "AfterAgent":  # Gemini CLI
         if data.get("stop_hook_active"):
@@ -97,6 +98,10 @@ def main() -> None:
         kind, message = "idle", ""
     elif event in ("UserPromptSubmit", "PostToolUse", "BeforeAgent"):
         kind, message = "running", ""
+        if event == "UserPromptSubmit":
+            prompt = str(data.get("prompt") or "")[:20_000]
+            if prompt.startswith("<task-notification>"):  # a background task reporting back, not the user
+                prompt = ""
     else:
         return
     pane = os.environ.get("TMUX_PANE", "")
@@ -107,15 +112,18 @@ def main() -> None:
         session = ""
     if not session:
         return
-    message = " ".join(str(message).split())[:300]
-    body = json.dumps({"session": session, "kind": kind, "message": message,
+    message = " ".join(str(message).split())[:20_000]
+    body = json.dumps({"session": session, "kind": kind, "message": message, "prompt": prompt, "judge": judge,
+                       "config": os.environ.get("CLAUDE_CONFIG_DIR", ""),
                        "transcript": data.get("transcript_path", "")}).encode()
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/notify", data=body,
                                  headers={"Content-Type": "application/json"})
     try:
-        urllib.request.urlopen(req, timeout=2).read()
-    except OSError:
-        pass
+        reply = json.loads(urllib.request.urlopen(req, timeout=55 if judge else 2).read())
+    except (OSError, ValueError):
+        return
+    if judge and reply.get("continue"):
+        print(json.dumps({"decision": "block", "reason": reply["continue"]}))
 
 
 if __name__ == "__main__":
