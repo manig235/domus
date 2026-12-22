@@ -99,6 +99,17 @@ const path = require("node:path");
     await ready();
     assert.deepEqual((await layout())[0], ["j","g","f","d"]);
     assert.equal((await layout())[1][0],"h");
+    // a drag dropped outside the window tears off; one ending inside does not
+    const dragEnd = (sel, x) => page.evaluate(([sel, x]) => {
+      window.popupURL = null;
+      document.querySelector(sel).dispatchEvent(new DragEvent("dragend", {bubbles:true, screenX:x, screenY:300, dataTransfer:new DataTransfer()}));
+      return window.popupURL && JSON.parse(localStorage["desk:"+popupURL.split("=")[1]]).panes[0].name;
+    }, [sel, x]);
+    assert.equal(await dragEnd('#desk-sessions .ds[data-name="j"]', 300), null);
+    assert.equal(await dragEnd('#desk-sessions .ds[data-name="j"]', 5000), "j");
+    await first.locator("[data-stack]").click();
+    assert.equal(await dragEnd('[data-recall="0"]', 5000), "g");
+    assert.deepEqual((await layout())[0], ["j","f","d"]);
     assert.deepEqual(errors, []);
     console.log("Pane stacks passed");
   } finally { await browser.close(); }

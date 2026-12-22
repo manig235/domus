@@ -64,6 +64,9 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 
 ## Pitfalls
 
+- **Math in chat:** `md()` typesets `\[..\]`, `$$..$$`, `\(..\)` and `$..$` with vendored KaTeX (`static/vendor/katex`, woff2 only) behind `\u0001n\u0001` tokens. A lone `$..$` must look like TeX (`\ ^ _ { =`) or be ≤3 chars, so `$HOME and $PATH` and prices stay text.
+- **Tear-off:** a sidebar session or stack item dragged out of the window and dropped on nothing opens in a popped-out window (`dragend` with `dropEffect` none and screen coordinates outside the window). Panes themselves are not drag sources.
+
 - **Windows build folder (fixed 2026-12-20):** never stage the package in `build/domus`. PyInstaller works in `build/Domus`, which is the same folder on case-insensitive Windows, and `--clean` wiped the code. The frozen app then showed an import-error dialog that hung CI. `build.ps1` uses `src-build/`.
 
 - **Other field wiped (fixed 2026-12-20):** `renderFoot` compared raw `innerHTML`. `esc()`'s `&#39;` never round-trips, so any prompt with an apostrophe re-rendered the choice card on every poll and wiped the Other field mid-typing. Compare serialized forms instead.

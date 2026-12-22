@@ -2504,7 +2504,7 @@ function inline(t, scope, format = true) {
 
 function md(src, scope) {
   const rich = text => inline(esc(text), scope);
-  const out = [];
+  const out = [], math = [];
   // fences may be indented (code inside a list item): [text, indent, code, text, ...]
   const parts = src.split(/^([ \t]*)```[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/m);
   parts.forEach((part, idx) => {
@@ -2515,7 +2515,7 @@ function md(src, scope) {
       out.push(`<pre><code>${esc(code)}</code></pre>`);
       return;
     }
-    const lines = part.split("\n");
+    const lines = typeset(part, math).split("\n");
     let i = 0;
     const para = [];
     const flush = () => { if (para.length) { out.push(`<p>${para.map((l) => rich(l)).join("<br>")}</p>`); para.length = 0; } };
@@ -2560,7 +2560,22 @@ function md(src, scope) {
     }
     flush();
   });
-  return out.join("");
+  return out.join("").replace(/\u0001(\d+)\u0001/g, (_, i) => math[+i]);
+}
+
+// TeX in \[..\], $$..$$, \(..\) and $..$ becomes KaTeX markup behind a \u0001n\u0001 token,
+// so line parsing and escaping leave it alone. Inline code is skipped. A lone $..$ needs
+// TeX-looking content (\ ^ _ { =) or ≤3 chars, so "$HOME and $PATH" stays text.
+function typeset(src, math) {
+  if (!window.katex) return src;
+  return src.replaceAll("\u0001", "").replace(/`[^`\n]+`|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|(?<![\\$\w])\$(?=\S)([^$\n]+?)(?<=\S)\$(?![\d$\w])/g,
+    (all, dd, bracket, paren, dollar) => {
+      const tex = dd ?? bracket ?? paren ?? dollar;
+      if (tex === undefined || (dollar !== undefined && dollar.length > 3 && !/[\\^_{=]/.test(dollar))) return all;
+      const block = dd !== undefined || bracket !== undefined;
+      const html = katex.renderToString(tex.trim(), { displayMode: block, throwOnError: false });
+      return `\u0001${math.push(html) - 1}\u0001`;
+    });
 }
 
 /* ------------------------------------------------------------ shortcuts */
@@ -3075,17 +3090,22 @@ function showPane(p) {
 
 // move a pane's session into a new window (e.g. on the other monitor), seeded with a one-pane layout
 // shortcut: popped-out windows' layouts stay in localStorage after they close (tiny); prune if it ever matters
+function popWindow(entry) {
+  const win = Date.now().toString(36);
+  localStorage.setItem(`desk:${win}`, JSON.stringify({ preset: 1, focused: 0, panes: [entry] }));
+  if (window.open(`${location.pathname}?win=${win}`, `mcc-${win}`, "popup,width=1100,height=800")) return true;
+  toast("The browser blocked the new window", "cautionary");
+  return false;
+}
+
 function popOut(p) {
   const s = p.s;
-  if (!s.name && !s.past) return;
-  const win = Date.now().toString(36);
-  localStorage.setItem(`desk:${win}`, JSON.stringify({ preset: 1, focused: 0, panes: [{ name: s.name, mode: s.mode, past: s.past }] }));
-  if (!window.open(`${location.pathname}?win=${win}`, `mcc-${win}`, "popup,width=1100,height=800")) {
-    toast("The browser blocked the new window", "cautionary");
-    return;
-  }
-  assignPane(p, null);
+  if ((s.name || s.past) && popWindow({ name: s.name, mode: s.mode, past: s.past })) assignPane(p, null);
 }
+
+// A drag that ends outside this window, dropped on nothing, tears the session off into its own window.
+const droppedOutside = (e) => e.dataTransfer?.dropEffect === "none" && (e.screenX || e.screenY) &&
+  (e.screenX < window.screenX || e.screenY < window.screenY || e.screenX >= window.screenX + window.outerWidth || e.screenY >= window.screenY + window.outerHeight);
 
 const entryLabel = (x) => x.name || x.past.title || x.past.id;
 
@@ -3116,7 +3136,12 @@ function openStack(p, anchor) {
       e.dataTransfer.setData(STACK_MIME, String(i));
       requestAnimationFrame(() => menu.classList.add("dragging"));
     };
-    item.ondragend = () => {
+    item.ondragend = (e) => {
+      if (droppedOutside(e) && p.stack.includes(entry) && popWindow({ name: entry.name, mode: entry.mode, past: entry.past })) {
+        p.stack = p.stack.filter(x => x !== entry);
+        saveLayout();
+        renderPaneHead(p);
+      }
       stackDrag = null;
       desk.panes.forEach(q => q.root.classList.remove("drop"));
       menu.hidePopover();
@@ -3865,6 +3890,10 @@ $("#desk-sessions").addEventListener("dragstart", (e) => {
   if (!row) return;
   e.dataTransfer.setData(SESSION_MIME, row.dataset.name);
   e.dataTransfer.effectAllowed = "move";
+});
+$("#desk-sessions").addEventListener("dragend", (e) => {
+  const row = !e.target.closest?.(".dg-head") && e.target.closest?.(".ds");
+  if (row?.dataset.name && droppedOutside(e)) popWindow({ name: row.dataset.name, mode: defaultMode(row.dataset.name) });
 });
 // drop on a folder: above it in its top half, below it in its bottom half
 const folderAt = (dg, y) => { if (!dg) return null; const r = dg.getBoundingClientRect(); return { dg, after: y > r.top + r.height / 2 }; };
