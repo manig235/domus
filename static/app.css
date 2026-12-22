@@ -514,13 +514,13 @@ a.cell { color: inherit; text-decoration: none; }
 .sheet .menu .cell .lead { width: 32px; height: 32px; background: none; color: inherit; box-shadow: none; }
 
 /* settings dialogs */
-#account-dialog, #setup-dialog, #coach-dialog {
+dialog {
   width: min(480px, calc(100% - 32px)); max-height: calc(var(--app-h, 100dvh) - 32px);
   border: 0; border-radius: 20px; padding: 0; color: var(--fg-primary);
   background: var(--surface-elevated); box-shadow: var(--shadow-xlarge);
 }
-#account-dialog[open], #setup-dialog[open], #coach-dialog[open] { display: flex; flex-direction: column; }
-#account-dialog::backdrop, #setup-dialog::backdrop, #coach-dialog::backdrop { background: var(--dimmer); }
+dialog[open] { display: flex; flex-direction: column; }
+dialog::backdrop { background: var(--dimmer); }
 .account-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 8px 20px; }
 .account-head h2 { margin: 0; }
 .account-body { padding: 4px 20px 20px; overflow-y: auto; overscroll-behavior: contain; }
@@ -549,7 +549,27 @@ a.cell { color: inherit; text-decoration: none; }
 }
 .setup-tools li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; background: var(--surface-secondary); border-radius: 8px; }
 .setup-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line-tertiary); padding: 12px 20px 16px; }
-#desk-setup .icon, .coach-link .icon { width: 16px; height: 16px; }
+#desk-setup .icon, .coach-link .icon, .pcs-link .icon { width: 16px; height: 16px; }
+.pcs-link span { flex: none; }
+.pcs-link b { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+#setup-pcs { width: 100%; margin-top: 16px; padding: 12px; background: var(--surface-secondary); }
+#pcs-status:not(:empty), #pcs-all { margin-top: 12px; }
+#pcs-status.negative { color: var(--fg-negative); overflow-wrap: anywhere; }
+#pcs-list { margin-top: 12px; }
+#pcs-list .cell { gap: 4px; padding: 0 6px 0 0; border-radius: 12px; }
+#pcs-list .cell + .cell::before { left: 40px; }
+#pcs-list .cell:has(:checked) { background: var(--surface-brand-subtle); box-shadow: inset 0 0 0 1px var(--line-brand); }
+#pcs-list label { display: flex; flex: 1; min-width: 0; align-items: center; gap: 10px; cursor: pointer; padding: 12px 0 12px 10px; }
+#pcs-list input { flex: none; margin: 0; width: 18px; height: 18px; accent-color: var(--surface-brand); }
+#pcs-list .label { flex-wrap: wrap; gap: 2px 6px; font-size: 15px; }
+#pcs-list .label span:first-child, #pcs-list .desc { white-space: normal; overflow-wrap: anywhere; }
+#pcs-list .desc { display: block; color: var(--fg-secondary); }
+#pcs-list .dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--fg-quaternary); }
+#pcs-list .dot.online { background: var(--fg-positive); }
+#pcs-list .icon-btn { width: 32px; color: var(--fg-tertiary); }
+#pcs-list .icon { width: 16px; height: 16px; }
+#mac-form .form-control { margin-bottom: 0; overflow-wrap: anywhere; }
+#mac-error:empty { display: none; }
 .coach-link b { font-weight: 600; }
 #desk-fb b { margin-left: auto; }
 #coach-form { display: flex; flex-direction: column; min-height: 0; }

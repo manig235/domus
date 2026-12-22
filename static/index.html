@@ -131,6 +131,7 @@
       <button type="button" class="switch-row" id="desk-notify" role="switch" aria-checked="false"><span>Windows notifications</span><i aria-hidden="true"></i></button>
       <button type="button" class="switch-row" id="desk-linux" hidden><span>Linux server</span><b class="t-caption1" id="desk-linux-val">Off</b></button>
       <button type="button" class="switch-row" id="desk-share"><span>Windows share</span><b class="t-caption1" id="desk-share-val"></b></button>
+      <button type="button" class="switch-row pcs-link" id="desk-pcs" aria-haspopup="dialog" hidden><span>Agent PC</span><b class="t-caption1"></b></button>
       <button type="button" class="switch-row" id="desk-theme"><span>Theme</span><b class="t-caption1" id="desk-theme-val"></b></button>
       <button type="button" class="switch-row coach-link" id="desk-fb" aria-haspopup="dialog"><span>Language Coach</span><b class="t-caption1" id="desk-coach-status">Off</b></button>
       <button type="button" class="switch-row" id="desk-setup" aria-haspopup="dialog"><span>Setup</span></button>
@@ -267,6 +268,7 @@
         <option value="gemini">Gemini API · GEMINI_API_KEY</option>
       </select>
     </section>
+    <button type="button" class="switch-row pcs-link" id="setup-pcs" aria-haspopup="dialog" hidden><span>Agent PC</span><b class="t-caption1"></b></button>
     <section class="setup-coach" aria-labelledby="setup-coach-title">
       <h3 class="t-label1" id="setup-coach-title">Optional Language Coach</h3>
       <p>Get English grammar notes and translations under your messages in Chat view.</p>
@@ -290,6 +292,37 @@
     <button type="button" class="btn md outlined assistive" id="setup-dismiss">Done</button>
     <button type="button" class="btn md solid primary" id="setup-start">New shell session</button>
   </footer>
+</dialog>
+
+<dialog id="pcs-dialog" lang="en" aria-labelledby="pcs-title">
+  <header class="account-head">
+    <h2 class="t-heading2" id="pcs-title" tabindex="-1" autofocus>Agent PC</h2>
+    <button type="button" class="icon-btn" id="pcs-close" aria-label="Close Agent PC"></button>
+  </header>
+  <div class="setup-body t-body2">
+    <p>Choose which Windows PC agents use across all sessions.</p>
+    <p id="pcs-status" class="t-label1" role="status"></p>
+    <div id="pcs-list" role="radiogroup" aria-labelledby="pcs-title"></div>
+    <button type="button" class="chip" id="pcs-all" aria-expanded="false" aria-controls="pcs-list" hidden></button>
+  </div>
+</dialog>
+
+<dialog id="mac-dialog" lang="en" aria-labelledby="mac-title">
+  <header class="account-head">
+    <h2 class="t-heading2" id="mac-title">Wake-on-LAN</h2>
+  </header>
+  <form id="mac-form" autocomplete="off">
+    <div class="setup-body form-control">
+      <label for="mac-address"></label>
+      <div class="text-field"><input id="mac-address" placeholder="AA:BB:CC:DD:EE:FF" spellcheck="false" aria-describedby="mac-help" autofocus></div>
+      <p class="message" id="mac-help">Leave blank to clear the saved MAC address.</p>
+      <p class="message negative" id="mac-error" role="alert"></p>
+    </div>
+    <footer class="setup-actions">
+      <button type="button" class="btn md outlined assistive" id="mac-cancel">Cancel</button>
+      <button type="submit" class="btn md solid primary" id="mac-save">Save</button>
+    </footer>
+  </form>
 </dialog>
 
 <dialog id="coach-dialog" lang="en" aria-labelledby="coach-title" aria-describedby="coach-intro">

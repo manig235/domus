@@ -17,6 +17,7 @@ const I = {
   clip: svg('<path d="M20.5 11.2l-8.3 8.3a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>'),
   send: svg('<path d="M12 19V5.5M6 11l6-6 6 6"/>', 'stroke-width="2.2"'),
   moon: svg('<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>'),
+  monitor: svg('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3M8 20h8"/>'),
   terminal: svg('<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M7.5 10l3 2.5-3 2.5M13 15.5h4"/>'),
   sparkle: svg('<path d="M12 3.5l1.7 5.2 5.3 1.8-5.3 1.8L12 17.5l-1.7-5.2L5 10.5l5.3-1.8z" fill="currentColor" stroke="none"/><path d="M18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="currentColor" stroke="none"/>'),
   fontDown: svg('<path d="M3.5 18l4-11 4 11M5 14h5"/><path d="M15 12.5h6"/>'),
@@ -364,6 +365,7 @@ async function loadSessions() {
     state.linuxState = linuxState;
     state.shareHost = autoShare;
     if (lx !== linuxServer) { linuxServer = lx; if (lx) { loadHistory(); loadUsage(); } }
+    syncPcsHost();
     state.home = home;
     let remote = [], names = {};
     if (lx) {
@@ -426,6 +428,7 @@ function sessionMenu(name) {
     items: [
       { icon: I.open, label: "Open", onClick: () => openSession(name) },
       ...awayMenuItem(name),
+      ...pcsMenuItems(),
       ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
       { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
@@ -1880,6 +1883,164 @@ function choicesHTML(ch) {
     <div class="row">${submit}<button class="key" data-send="\x1b">Esc · Cancel</button><button class="key" data-view="reader">See options</button></div></div>`;
 }
 
+/* ------------------------------------------------------------ Agent PC */
+const pcsDialog = $("#pcs-dialog"), pcsList = $("#pcs-list"), pcsAll = $("#pcs-all");
+const pcsStatus = $("#pcs-status"), macDialog = $("#mac-dialog"), macInput = $("#mac-address");
+const pcsLinks = document.querySelectorAll(".pcs-link");
+let pcsHost, pcsData, pcsRequest, pcsTimer;
+
+function pcsChoice() {
+  if (!pcsData) return pcsRequest ? "Checking…" : "Unavailable";
+  return pcsData.default || (pcsData.active ? `Auto · ${pcsData.active}` : "Auto");
+}
+function pcsMenuItems() {
+  return pcsHost ? [{ icon: I.monitor, label: "Agent PC", desc: pcsChoice(), dialog: true, onClick: openPcs }] : [];
+}
+function renderPcsLinks() {
+  for (const link of pcsLinks) {
+    link.hidden = !pcsHost;
+    $("b", link).textContent = pcsChoice();
+    link.title = pcsChoice();
+  }
+}
+function syncPcsHost() {
+  // One snapshot for the settings rows. The sessions poll must not trigger more probes.
+  const host = windowsLocal ? linuxServer : "local";
+  if (host === pcsHost) return;
+  pcsHost = host;
+  pcsRequest?.abort();
+  pcsRequest = pcsData = null;
+  macDialog.close();
+  pcsDialog.close();
+  if (host) requestPcs();
+  renderPcsLinks();
+}
+
+function renderPcs() {
+  if (!pcsDialog.open || !pcsData) return;
+  const {pcs, default: pinned, active} = pcsData;
+  const all = pcsAll.getAttribute("aria-expanded") === "true";
+  const cutoff = Date.now() - 30 * 86400e3;
+  const recent = pcs.filter(p => {
+    const seen = Date.parse(p.last_seen);
+    return p.online || !Number.isFinite(seen) || seen >= cutoff;
+  });
+  pcsAll.hidden = recent.length === pcs.length;
+  pcsAll.textContent = all ? "Show fewer" : `Show all (${pcs.length})`;
+  function option(name, detail, actions = "") {
+    return `<div class="cell">
+      <label><input type="radio" name="agent-pc" id="pcs-radio-${esc(name)}" value="${esc(name)}" ${name === pinned ? "checked" : ""}>
+        <span class="body"><span class="label"><span>${esc(name || "Auto")}</span>
+          ${name && name === active ? '<span class="badge brand">Active</span>' : ""}
+        </span><span class="desc">${detail}</span></span>
+      </label>${actions}</div>`;
+  }
+  const rows = (all ? pcs : recent).map(p => {
+    const name = esc(p.name);
+    const dot = `<i class="dot${p.online ? " online" : ""}"></i>`;
+    let detail = p.online ? (p.ready ? "Ready" : "Helper not installed") : "Offline";
+    if (p.idle != null) {
+      const i = Math.floor(p.idle);
+      detail += ` · used ${i < 60 ? `${i}s` : i < 3600 ? `${Math.floor(i / 60)}m` : `${Math.floor(i / 3600)}h`} ago`;
+    }
+    let actions = "";
+    if (!p.online && p.mac) {
+      actions = p.waking ? '<span class="badge cautionary">Waking…</span>' :
+        `<button class="btn sm outlined primary" id="pcs-wake-${name}" data-wake="${name}" aria-label="Wake ${name}">Wake</button>`;
+    }
+    actions += p.mac
+      ? `<button class="icon-btn" id="pcs-mac-${name}" data-mac="${name}" title="Edit MAC address for ${name}" aria-label="Edit MAC address for ${name}">${I.edit}</button>`
+      : `<button class="chip" id="pcs-mac-${name}" data-mac="${name}" aria-label="Add MAC address for ${name}">Add MAC</button>`;
+    return option(p.name, dot + detail, actions);
+  });
+  const focus = pcsList.contains(document.activeElement) ? document.activeElement.id : "";
+  pcsList.innerHTML = option(null, "PC you used last") + rows.join("");
+  if (focus) document.getElementById(focus)?.focus({preventScroll:true});
+}
+
+async function requestPcs(path = "", body) {
+  // A write supersedes a slow probe. Never let a poll overwrite a pending change.
+  if (pcsRequest && (!path || pcsList.inert)) return;
+  pcsRequest?.abort();
+  const request = pcsRequest = new AbortController();
+  const savingMac = path.endsWith("/mac");
+  if (path || !pcsData) {
+    pcsStatus.classList.remove("negative");
+    pcsStatus.textContent = !path ? "Checking PCs…" : path.endsWith("/wake") ? "Sending wake request…" : "Saving…";
+  }
+  pcsList.inert = !!path;
+  if (savingMac) $("#mac-error").textContent = "";
+  $("#mac-save").disabled = savingMac;
+  try {
+    const data = await api(pcApi(windowsLocal, "/api/pcs" + path), {
+      method: path ? "POST" : "GET", body: JSON.stringify(body), signal: request.signal,
+    });
+    if (request.signal.aborted) return;
+    if (!Array.isArray(data?.pcs)) throw new Error("PC status unavailable.");
+    pcsData = data;
+    pcsStatus.classList.remove("negative");
+    pcsStatus.textContent = data.pcs.length ? "" : "No Windows PCs found.";
+    if (savingMac) macDialog.close();
+  } catch (err) {
+    if (request.signal.aborted) return;
+    if (savingMac && macDialog.open) {
+      $("#mac-error").textContent = err.message;
+      pcsStatus.textContent = "";
+    } else {
+      pcsStatus.classList.add("negative");
+      pcsStatus.textContent = err.message;
+      if (path && !pcsDialog.open) toast(err.message, "negative");
+    }
+  } finally {
+    if (!request.signal.aborted) {
+      pcsRequest = null;
+      pcsList.inert = false;
+      $("#mac-save").disabled = false;
+      renderPcsLinks();
+      renderPcs();
+    }
+  }
+}
+function openPcs() {
+  pcsAll.setAttribute("aria-expanded", "false");
+  pcsList.replaceChildren();
+  pcsAll.hidden = true;
+  pcsDialog.showModal();
+  renderPcs();
+  requestPcs();
+  pcsTimer = setInterval(() => {
+    if (pcsDialog.open && !document.hidden) requestPcs();
+  }, 10000);
+}
+setIcon("#pcs-close", I.close);
+for (const link of pcsLinks) {
+  link.insertAdjacentHTML("beforeend", I.chevronR);
+  link.addEventListener("click", openPcs);
+}
+$("#pcs-close").onclick = () => pcsDialog.close();
+pcsDialog.onclose = () => clearInterval(pcsTimer);
+pcsAll.onclick = () => {
+  pcsAll.setAttribute("aria-expanded", String(pcsAll.getAttribute("aria-expanded") !== "true"));
+  renderPcs();
+};
+pcsList.onchange = e => requestPcs("/default", {name:e.target.value || null});
+pcsList.onclick = e => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  const {wake, mac} = button.dataset;
+  if (wake) return requestPcs(`/${encodeURIComponent(wake)}/wake`);
+  macInput.value = pcsData.pcs.find(p => p.name === mac).mac || "";
+  macInput.dataset.pc = mac;
+  $("#mac-form label").textContent = `MAC address for ${mac}`;
+  $("#mac-error").textContent = "";
+  macDialog.showModal();
+};
+$("#mac-cancel").onclick = () => macDialog.close();
+$("#mac-form").onsubmit = e => {
+  e.preventDefault();
+  requestPcs(`/${encodeURIComponent(macInput.dataset.pc)}/mac`, {mac:macInput.value.trim()});
+};
+
 /* ------------------------------------------------------------ Language Coach */
 const COACH_KEY = "languageCoachId";
 const coachId = () => localStorage.getItem(COACH_KEY) || "";
@@ -2241,6 +2402,7 @@ $("#btn-term-more").addEventListener("click", () => {
         },
       },
       ...awayMenuItem(name),
+      ...pcsMenuItems(),
       ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
       { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
       { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
@@ -3841,6 +4003,7 @@ $("#desk-linux").addEventListener("click", async () => {
     ({ server: linuxServer, linuxState: state.linuxState } = await api("/api/linux-server", { method: "POST", body: JSON.stringify({ server: v.trim() }) }));
   } catch (err) { toast(err.message, "negative", 4000); return; }
   state.linuxOffline = "";
+  syncPcsHost();
   renderLinuxServer();
   renderShareHost();
   if (!linuxServer) {
