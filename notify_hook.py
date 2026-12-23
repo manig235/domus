@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Claude Code / Gemini CLI hook -> Domus /api/notify.
+"""Claude Code / Gemini CLI / Antigravity (agy) hook -> Domus /api/notify.
 
 Stop, AfterAgent / Notification(permission) -> phone notification + dashboard status;
 UserPromptSubmit, PostToolUse, BeforeAgent -> dashboard "running" only (no notification).
 
-Only fires inside tmux. Configured in ~/.claude/settings.json and ~/.gemini/settings.json. Prints nothing, except on
+agy: PreInvocation -> "running", Stop -> notification (its hooks.json keys are camelCase).
+
+Only fires inside tmux. Configured in ~/.claude/settings.json, ~/.gemini/settings.json and ~/.gemini/config/hooks.json. Prints nothing, except on
 a Claude Stop in a session set to Away, where the server may send Claude back to work (give Stop a 60 s timeout).
 """
 import json
@@ -67,6 +69,25 @@ def last_gemini_text(path: str) -> str:
     return ""
 
 
+def last_agy_text(path: str) -> str:
+    """Last model reply in an agy transcript_full.jsonl."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - 400_000))
+            lines = fh.read().decode("utf-8", "ignore").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if rec.get("source") == "MODEL" and rec.get("type") == "PLANNER_RESPONSE" and str(rec.get("content", "")).strip():
+            return str(rec["content"]).strip()
+    return ""
+
+
 def main() -> None:
     if not os.environ.get("TMUX"):
         return
@@ -74,6 +95,10 @@ def main() -> None:
         data = json.load(sys.stdin)
     except ValueError:
         data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if "hookEventName" in data:
+        print("{}", flush=True)  # agy parses hook stdout strictly; an empty object changes nothing
     event = data.get("hook_event_name", "")
     prompt, judge = "", False
     if event == "Stop":  # also when a Stop hook continued the turn: the real end must reach the phone
@@ -86,6 +111,12 @@ def main() -> None:
             return
         kind = "stop"
         message = data.get("prompt_response") or last_gemini_text(data.get("transcript_path", ""))
+    elif data.get("hookEventName") == "Stop":  # agy
+        # Esc in agy ends the loop as USER_CANCELED: the user is at the screen, so no alert
+        kind = "idle" if data.get("terminationReason") == "USER_CANCELED" else "stop"
+        message = data.get("error") or last_agy_text(data.get("transcriptPath", ""))
+    elif data.get("hookEventName") == "PreInvocation":  # agy, before each model call
+        kind, message = "running", ""
     elif event == "Notification":
         ntype = data.get("notification_type", "")
         message = data.get("message", "")

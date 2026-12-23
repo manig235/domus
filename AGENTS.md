@@ -70,6 +70,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 
 ## Pitfalls
 
+- **agy status:** agy reports through `~/.gemini/config/hooks.json` (PreInvocation → running, Stop → done), not `~/.gemini/settings.json`. Its hook stdout is parsed strictly as protojson, so `notify_hook.py` prints `{}` for agy events. There is no agy event for a permission wait.
 - **Agent PC:** one choice shared by every session on the Linux server; the server only calls the `pc` CLI (`~/agent-memory/tools/pc`), which owns the state. Keep PC probes out of the session polling loop: they can take seconds.
 - **Math in chat:** `md()` typesets `\[..\]`, `$$..$$`, `\(..\)` and `$..$` with vendored KaTeX (`static/vendor/katex`, woff2 only) behind `\u0001n\u0001` tokens. A lone `$..$` must look like TeX (`\ ^ _ { =`) or be ≤3 chars, so `$HOME and $PATH` and prices stay text.
 - **Tear-off:** a sidebar session or stack item dragged out of the window and dropped on nothing opens in a popped-out window (`dragend` with `dropEffect` none and screen coordinates outside the window). Panes themselves are not drag sources.
