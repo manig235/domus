@@ -172,7 +172,11 @@ svg.icon { width: 24px; height: 24px; flex: none; display: block; }
 .topnav .title h1 { margin: 0; }
 .topnav .title .main, .topnav .title .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topnav .title .sub { color: var(--fg-tertiary); }
-#view-term .topnav { background: var(--term-chrome); }
+#view-term .topnav { background: var(--term-chrome); flex-wrap: wrap; row-gap: 0; }
+#term-tokens { flex-basis: 100%; padding-left: 44px; }
+.tokens { color: var(--term-muted); font-variant-numeric: tabular-nums; }
+.tokens:empty { display: none; }
+.tokens .hot { color: var(--fg-cautionary); }
 .wordmark {
   display: flex; align-items: center; gap: 6px;
   font-size: 22px; line-height: 28px; font-weight: 760; letter-spacing: -0.045em;
@@ -695,7 +699,11 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 .ds-main .label { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; font-weight: 600; }
 .ds-main .label > span:not(.badge):not(.agent-ic) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-main .label > .profile-badge { max-width: 40%; }
-.ds-main .desc { display: block; color: var(--fg-tertiary); font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* If the count doesn't fit beside the model, clip the entire second flex line. */
+.ds-details { display: flex; flex-wrap: wrap; column-gap: 8px; max-height: 1lh; overflow: hidden; color: var(--fg-tertiary); font-size: 12px; line-height: 16px; }
+.ds-details .desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-details .desc:empty { display: none; }
+.ds-details .tokens { margin-left: auto; }
 .ds .icon-btn { width: 32px; height: 32px; color: var(--fg-tertiary); }
 .dg { display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px; }
 .dg + .dg { padding-top: 8px; border-top: 1px solid var(--line-tertiary); }
@@ -762,7 +770,7 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 #sessions .dg-new, #sessions .dg-toggle, #sessions .dg-more { min-height: 40px; font-size: 13px; }
 #sessions .ds-main { min-height: 56px; padding: 10px 4px 10px 12px; }
 #sessions .ds-main .label { font-size: 16px; line-height: 24px; }
-#sessions .ds-main .desc { font-size: 13px; line-height: 18px; }
+#sessions .ds-details { font-size: 13px; line-height: 18px; }
 #sessions .ds-main .preview {
   display: -webkit-box; margin-top: 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface-tertiary);
   color: var(--fg-secondary); font-size: 13px; line-height: 18px; font-weight: 400;
@@ -832,7 +840,10 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 .stack-list .grip { font-size: 18px; }
 .stack-list span:not(.grip) { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stack-list .icon-btn svg { width: 16px; height: 16px; }
-.pane-title { flex: 1 1 160px; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.pane-info { flex: 1 1 160px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.pane-title { max-width: 100%; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.pane-title:has(+ .tokens:empty) { flex-grow: 1; }
+.pane-info .tokens span { white-space: nowrap; }
 .pane-name { flex: none; max-width: calc(100% - 56px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .pane-tags { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; color: var(--fg-secondary); }
 .pane-tags .profile-badge { flex: 0 1 auto; min-width: 0; }
@@ -897,6 +908,7 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 #term, .pane-term { touch-action: pan-x pinch-zoom; }
 .terminal-history { position:absolute; inset:0; z-index:3; margin:0; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--term-bg); color:var(--term-text); font:14px/1.4 var(--mono); padding:44px 10px 12px; }
 #menu-title, #menu-desc { overflow-wrap: anywhere; }
+#menu-desc { white-space: pre-line; }
 /* native Windows app with a Linux server: each PC is a section, its folders inside */
 .switch-row[hidden] { display: none; }
 .pc + .pc { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-secondary, var(--line-tertiary)); }

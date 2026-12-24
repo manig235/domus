@@ -420,6 +420,32 @@ const STATUS = {
 };
 const statusBadge = (st) => (st && STATUS[st.state]) || "";
 
+function compactTokens(n) {
+  if (n < 1000) return String(n);
+  const [unit, suffix] = n >= 999500000 ? [1e9, "B"] : n >= 999500 ? [1e6, "M"] : [1e3, "k"];
+  const scale = n >= 100 * unit ? 1 : 10;
+  return Math.round(n * scale / unit) / scale + suffix;
+}
+
+const exactTokens = new Intl.NumberFormat("en-US");
+function tokenDetails(t) {
+  if (!t) return "";
+  return `Tokens used in this conversation: ${exactTokens.format(t.total)}\nLast request size (context in use): ${exactTokens.format(t.context)}` +
+    (t.window ? `\nContext window: ${exactTokens.format(t.window)}` : "");
+}
+
+function renderTokens(el, t, short = false) {
+  const title = tokenDetails(t);
+  if (el.title === title) return;
+  el.title = title;
+  el.textContent = t ? compactTokens(t.total) : "";
+  if (!t || short) return;
+  const ctx = document.createElement("span");
+  ctx.textContent = "ctx " + compactTokens(t.context) + (t.window ? "/" + compactTokens(t.window) : "");
+  if (t.window && t.context >= t.window * 0.8) ctx.className = "hot";
+  el.append(" tok · ", ctx);
+}
+
 function sessionMenu(name) {
   const s = state.sessions.find((x) => x.name === name);
   menu({
@@ -2380,6 +2406,7 @@ $("#btn-term-more").addEventListener("click", () => {
   const name = state.current;
   menu({
     title: name,
+    desc: tokenDetails(sessionInfo(name)?.tokens),
     items: [
       {
         icon: I.text, label: "Screen text", desc: "Select and copy what's on screen",
@@ -2415,6 +2442,7 @@ function updateTermSubtitle() {
   const s = state.sessions.find((x) => x.name === state.current);
   $("#term-sub").textContent = s ? `${s.path} · ${s.command}` : "";
   $("#term-profile").innerHTML = profileBadge(s);
+  renderTokens($("#term-tokens"), s?.tokens);
 }
 
 /* ------------------------------------------------------------ reader view */
@@ -3150,7 +3178,10 @@ function buildDesk() {
           <button type="button" data-back>${I.back}</button>
           <button type="button" data-stack aria-haspopup="dialog" aria-label="Session stack for pane ${i + 1}"><span></span></button>
         </div>
-        <div class="pane-title"><span class="pane-name"></span><button type="button" class="icon-btn" data-rename aria-label="Rename" title="Rename">${I.edit}</button><span class="pane-tags"></span></div>
+        <div class="pane-info">
+          <div class="pane-title"><span class="pane-name"></span><button type="button" class="icon-btn" data-rename aria-label="Rename" title="Rename">${I.edit}</button><span class="pane-tags"></span></div>
+          <span class="tokens t-caption1"></span>
+        </div>
         <div class="pane-actions">
           <select class="sel pane-model" aria-label="Model of pane ${i + 1}" title="Model for this session only" hidden></select>
           <select class="sel pane-effort" aria-label="Effort of pane ${i + 1}" title="Effort for this session only" hidden></select>
@@ -3572,6 +3603,7 @@ function renderPaneHead(p) {
   cont.hidden = !past || !!past.sub || !!past.host; // Windows: resume there with `wm claude --resume <id>`
   if (past) cont.title = `Resume this conversation in a new session in ${past.cwd}${{ claude: " (default Claude account)", codex: " (codex resume)", gemini: " (agy --conversation)" }[past.agent] || ""}`;
   const live = name && !past && s;
+  renderTokens($(".tokens", p.root), live?.tokens);
   for (const kind of ["model", "effort"]) { // Claude and Codex: switch for this session only (server drives the CLI's picker)
     const sel = $(`.pane-${kind}`, p.root);
     sel.hidden = (windowsLocal && !s?.pc) || !(live && !s.host && (agent === "claude" || agent === "codex"));
@@ -3793,10 +3825,18 @@ const folderOpen = (g) => loadJSON("deskFolders", {})[g.cwd] ?? g.live.length > 
 
 // the session list: desktop sidebar, or the phone home (no panes: nothing "shown"; no HTML5 drag, folders reorder by long-press)
 const listEl = () => $(desk.on ? "#desk-sessions" : "#sessions");
+// Keep changing counts out of the cached list HTML so polling preserves focus and drags.
+function renderRowTokens() {
+  const tokens = new Map(state.sessions.map(s => [s.name, s.tokens]));
+  for (const row of listEl().querySelectorAll(".ds[data-name]")) {
+    renderTokens($(".tokens", row), tokens.get(row.dataset.name), true);
+  }
+}
 function renderDesk() {
   if (!desk.on) {
     const html = groupsHTML(new Map(), new Set(), true);
     if (html !== state.homeHTML && !desk.editing && !desk.drag?.on) { $("#sessions").innerHTML = html; state.homeHTML = html; }
+    renderRowTokens();
     return;
   }
   const shown = new Map(desk.panes.filter((p) => p.i < desk.preset && p.s.name).map((p) => [p.s.name, p.i]));
@@ -3804,6 +3844,7 @@ function renderDesk() {
   const html = groupsHTML(shown, pastShown, false);
   // keep the DOM (keyboard focus, a drag in progress, a rename being typed) when nothing changed
   if (html !== desk.html && !desk.editing) { $("#desk-sessions").innerHTML = html; desk.html = html; }
+  renderRowTokens();
   desk.panes.forEach(renderPaneHead);
 }
 
@@ -3815,8 +3856,10 @@ function groupsHTML(shown, pastShown, phone) {
     const where = shown.has(s.name) ? `<span class="badge brand" title="In pane ${shown.get(s.name) + 1}">${shown.get(s.name) + 1}</span>` : "";
     const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? `${s.attached} attached` : "Attached"}</span>` : "";
     const preview = phone && st?.message && (st.subs || st.state === "done" || st.state === "waiting") ? `<span class="preview">${esc(st.message)}</span>` : "";
+    const desc = s.host ? s.path : AGENT_NAMES[agent] ? [s.model, s.effort].filter(Boolean).join(" · ") : agent || s.command;
     return `<div class="ds${shown.has(s.name) ? " shown" : ""}${desk.alerts.has(s.name) ? " alert" : ""}"${drag} data-name="${esc(s.name)}">
-      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${s.away ? `<span class="agent-ic" role="img" aria-label="Away" title="Away: Claude keeps going until it needs your decision">${I.moon}</span>` : ""}${winBadge(s)}${where}${att}</span>${s.host ? `<span class="desc">${esc(s.path)}</span>` : AGENT_NAMES[agent] ? (s.model || s.effort ? `<span class="desc">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") : `<span class="desc">${esc(agent || s.command)}</span>`}${preview}</button>
+      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${s.away ? `<span class="agent-ic" role="img" aria-label="Away" title="Away: Claude keeps going until it needs your decision">${I.moon}</span>` : ""}${winBadge(s)}${where}${att}</span>
+        <span class="ds-details"><span class="desc">${esc(desc)}</span><span class="tokens"></span></span>${preview}</button>
       ${s.host ? "" : `<button type="button" class="icon-btn" data-rename aria-label="Rename ${esc(s.name)}" title="Rename">${I.edit}</button>`}
       <button type="button" class="icon-btn" data-more aria-label="Options for ${esc(s.name)}">${I.more}</button>
     </div>`;
