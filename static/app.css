@@ -440,6 +440,9 @@ a.cell { color: inherit; text-decoration: none; }
   flex: none; display: flex; align-items: flex-end; gap: 6px;
   padding: 0 8px calc(8px + var(--safe-b)); background: var(--term-chrome);
 }
+.cache-note { display: none; padding: 6px 16px 0; background: var(--term-chrome); color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
+.cache-note:not(:empty):has(~ .composer textarea:focus) { display: block; }
+.cache-note.cold { color: var(--fg-cautionary); }
 .composer .icon-btn { color: var(--fg-secondary); margin-bottom: 2px; }
 .composer .icon-btn.solid { color: #fff; background: var(--surface-brand); }
 .composer .icon-btn.solid:disabled { background: var(--surface-disable); color: var(--term-disabled); }

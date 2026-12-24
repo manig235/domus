@@ -39,7 +39,7 @@ jobs:
         run: |
           uv sync --locked
           uv run --locked --no-sync domus --help
-          for test in chat feedback coach_model coach_flow profiles windows linux_proxy away; do
+          for test in chat feedback coach_model coach_flow profiles windows linux_proxy away tokens; do
             uv run --locked --no-sync python "tests/check_${test}.py"
           done
       - name: Build and check distributions

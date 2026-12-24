@@ -3421,7 +3421,7 @@ def codex_poll(seen: dict[str, tuple[str, int, bool]]) -> list[tuple[str, str, s
 # ---------------------------------------------------------------- live token usage
 # Per session: tokens the conversation has used (input incl. cached + output, per request) and the size of the
 # last request (how full the context is). Read from each CLI's own log, only the bytes appended since last time.
-_tokens: dict[str, dict] = {}                 # session -> {"total", "context", "window"}
+_tokens: dict[str, dict] = {}                 # session -> {"total", "context", "window", "cacheUntil"} (cacheUntil: Claude only)
 _token_files: dict[str, dict] = {}           # log path -> {"offset", "total", "context", "window", "last_id"}
 
 
@@ -3452,6 +3452,16 @@ def add_tokens(acc: dict, agent: str, rec: dict) -> None:
         if isinstance(u, dict) and msg.get("id") != acc.get("last_id"):
             n = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens",
                                                  "cache_read_input_tokens", "output_tokens"))
+            if not n:  # an API error the CLI wrote as a reply
+                return
+            wrote = u.get("cache_creation") or {}
+            if wrote.get("ephemeral_1h_input_tokens"):
+                acc["ttl"] = 3600
+            elif wrote.get("ephemeral_5m_input_tokens"):
+                acc["ttl"] = 300
+            if acc.get("ttl"):  # every request renews the prompt cache
+                with contextlib.suppress(KeyError, TypeError, ValueError):
+                    acc["cacheUntil"] = int(datetime.datetime.fromisoformat(rec["timestamp"]).timestamp()) + acc["ttl"]
             acc["total"] += n
             acc["context"] = n
             acc["last_id"] = msg.get("id")
@@ -3480,7 +3490,7 @@ def read_tokens(path: Path, agent: str) -> dict | None:
             if isinstance(rec, dict):
                 add_tokens(acc, agent, rec)
         acc["offset"] += end
-    return {k: acc[k] for k in ("total", "context", "window")}
+    return {k: acc.get(k) for k in ("total", "context", "window", "cacheUntil")}
 
 
 def tokens_poll() -> dict[str, dict]:

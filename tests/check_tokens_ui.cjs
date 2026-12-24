@@ -75,12 +75,26 @@ async function check(browser, phone, colorScheme) {
     assert.ok(await row("review").locator(".tokens").evaluate(el =>
       el.getBoundingClientRect().top >= el.parentElement.getBoundingClientRect().bottom));
   }
+  const note = page.locator(phone ? "#cache-note" : ".pane.focused .cache-note");
+  const compose = page.locator(phone ? "#compose" : ".pane.focused .composer textarea");
+  const now = await page.evaluate(() => Date.now() / 1000);
+  for (const [left, expected] of [[2510, "Cache warm · 42 min left"], [-5, "Cache cold · this message re-reads 202k tokens"]]) {
+    sessions[0].tokens = {...sessions[1].tokens, cacheUntil: now + left};
+    await page.evaluate(() => { document.activeElement.blur(); return loadSessions(); });
+    assert.equal(await note.isVisible(), false); // only while typing
+    await compose.focus();
+    assert.equal(await note.isVisible(), true);
+    assert.equal(await note.innerText(), expected);
+    assert.equal(await note.evaluate(el => el.classList.contains("cold")), left < 0);
+    await shot(left < 0 ? "cold" : "warm");
+  }
   for (const [tokens, expected] of [[sessions[1].tokens, "14.8M tok · ctx 202k"],
       [{total:12345, context:950, window:null}, "12.3k tok · ctx 950"], [undefined, ""]]) {
     sessions[0].tokens = tokens;
     await page.evaluate(() => loadSessions());
     assert.equal(await label.textContent(), expected);
     assert.equal(await label.isVisible(), !!tokens);
+    assert.equal(await note.isVisible(), false); // no cache time known: Codex, agy
     assert.equal(await label.locator(".hot").count(), 0);
   }
   assert.deepEqual(errors, []);

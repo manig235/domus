@@ -434,6 +434,13 @@ function tokenDetails(t) {
     (t.window ? `\nContext window: ${exactTokens.format(t.window)}` : "");
 }
 
+// Claude's prompt cache, shown while typing: once it has expired, the next message sends the whole conversation again
+function renderCache(el, t) {
+  const left = t?.cacheUntil ? t.cacheUntil - Date.now() / 1000 : null;
+  el.textContent = left === null ? "" : left > 0 ? `Cache warm · ${Math.ceil(left / 60)} min left`
+    : `Cache cold · this message re-reads ${compactTokens(t.context)} tokens`;
+  el.classList.toggle("cold", left !== null && left <= 0);
+}
 function renderTokens(el, t, short = false) {
   const title = tokenDetails(t);
   if (el.title === title) return;
@@ -2443,6 +2450,7 @@ function updateTermSubtitle() {
   $("#term-sub").textContent = s ? `${s.path} · ${s.command}` : "";
   $("#term-profile").innerHTML = profileBadge(s);
   renderTokens($("#term-tokens"), s?.tokens);
+  renderCache($("#cache-note"), s?.tokens);
 }
 
 /* ------------------------------------------------------------ reader view */
@@ -3200,6 +3208,7 @@ function buildDesk() {
         <button type="button" class="term-status"><span class="dot"></span><span></span></button>
       </div>
       <div class="up-chips" hidden></div>
+      <div class="cache-note t-caption1"></div>
       <div class="composer">
         <div class="field-dark"><textarea rows="1" placeholder="Message · Enter sends, Shift+Enter newline" autocomplete="off" aria-label="Message for pane ${i + 1}"></textarea></div>
         <button type="button" class="icon-btn solid" data-go aria-label="Send">${I.send}</button>
@@ -3604,6 +3613,7 @@ function renderPaneHead(p) {
   if (past) cont.title = `Resume this conversation in a new session in ${past.cwd}${{ claude: " (default Claude account)", codex: " (codex resume)", gemini: " (agy --conversation)" }[past.agent] || ""}`;
   const live = name && !past && s;
   renderTokens($(".tokens", p.root), live?.tokens);
+  renderCache($(".cache-note", p.root), live?.tokens);
   for (const kind of ["model", "effort"]) { // Claude and Codex: switch for this session only (server drives the CLI's picker)
     const sel = $(`.pane-${kind}`, p.root);
     sel.hidden = (windowsLocal && !s?.pc) || !(live && !s.host && (agent === "claude" || agent === "codex"));

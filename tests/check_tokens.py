@@ -10,6 +10,16 @@ for rec in [{"type": "assistant", "message": {"id": "m1", "usage": {"input_token
         [{"type": "assistant", "isSidechain": True, "message": {"id": "m2", "usage": {"input_tokens": 5}}}]:
     server.add_tokens(a, "claude", rec)
 assert (a["total"], a["context"]) == (110, 110), a
+use = lambda i, **u: {"type": "assistant", "timestamp": "2026-12-24T00:00:00.500Z", "message": {"id": i, "usage": u}}
+start = 1798070400  # the same moment in epoch seconds
+a = new()  # Claude's cache: lives as long as the last write asked for, from the last request; an API error renews nothing
+for rec, until in ((use("m1", input_tokens=9), None),
+                   (use("m2", input_tokens=9, cache_creation={"ephemeral_5m_input_tokens": 5}), start + 300),
+                   (use("m3", input_tokens=9, cache_creation={"ephemeral_1h_input_tokens": 5}), start + 3600),
+                   ({**use("m4", cache_read_input_tokens=9), "timestamp": "2026-12-24T00:10:00Z"}, start + 4200),
+                   ({**use("m5", input_tokens=0), "timestamp": "2026-12-24T09:00:00Z"}, start + 4200)):
+    server.add_tokens(a, "claude", rec)
+    assert a.get("cacheUntil") == until and a["context"] == 9, (rec, a)
 g = new()  # agy: cached input is reported apart
 server.add_tokens(g, "gemini", {"source": "MODEL", "input_tokens": 2, "cache_read_tokens": 10, "output_tokens": 3})
 assert (g["total"], g["context"]) == (15, 15), g
