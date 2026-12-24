@@ -3493,6 +3493,143 @@ def read_tokens(path: Path, agent: str) -> dict | None:
     return {k: acc.get(k) for k in ("total", "context", "window", "cacheUntil")}
 
 
+# Detailed report for one session, on demand: where its tokens went, prompt by prompt.
+# new = input not served from cache (and not written to it); cache_write = input stored in the prompt cache.
+TOKEN_KINDS = ("new", "cache_read", "cache_write", "output", "thinking")
+_reports: dict[str, tuple[int, dict]] = {}   # log path -> (size it was built at, report)
+
+
+def prompt_text(text: str) -> str:
+    text = re.sub(r"</?USER_REQUEST>", "", text)
+    text = TAG_RE.sub(" ", text.split("<ADDITIONAL_METADATA>")[0])
+    return " ".join(text.split())[:160]
+
+
+def token_report(path: Path, agent: str) -> dict:
+    turns: list[dict] = []
+    compactions: list[dict] = []
+    seen: set[str] = set()
+    pending: dict | None = None   # a compaction waiting for the next request to learn the size after it
+    prev_total = None              # codex logs without token_usage_record: per-request deltas of the running total
+    window = None
+
+    def turn(prompt: str, ts: str) -> None:
+        turns.append({"prompt": prompt, "ts": ts, "requests": 0, "peak": 0, **{k: 0 for k in TOKEN_KINDS}})
+
+    def request(ts: str, new: int, read: int, write: int, out: int, think: int) -> None:
+        nonlocal pending
+        if not turns:
+            turn("", ts)
+        t = turns[-1]
+        for k, v in zip(TOKEN_KINDS, (new, read, write, out, think)):
+            t[k] += max(0, v)
+        t["requests"] += 1
+        ctx = new + read + write + out
+        t["peak"] = max(t["peak"], ctx)
+        if pending:
+            pending["after"] = ctx
+            pending = None
+
+    def compacted(ts: str, trigger: str | None, before: int | None) -> None:
+        nonlocal pending
+        last = turns[-1]["peak"] if turns else 0
+        pending = {"ts": ts, "trigger": trigger, "before": before or last, "after": None}
+        compactions.append(pending)
+
+    with open(path, "rb") as fh:
+        lines = fh.read().splitlines()
+    has_records = agent == "codex" and any(b'"token_usage_record"' in l for l in lines)
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        ts = str(rec.get("timestamp") or rec.get("created_at") or "")
+        if agent == "codex":
+            kind, pl = rec.get("type"), rec.get("payload") or {}
+            if kind == "response_item" and pl.get("type") == "message" and pl.get("role") == "user":
+                text = " ".join(c.get("text", "") for c in pl.get("content") or [] if isinstance(c, dict))
+                if text.strip() and not text.lstrip().startswith(("<environment_context", "<user_instructions", "# AGENTS.md", "<permissions")):
+                    turn(prompt_text(text), ts)
+            elif kind == "compacted":
+                compacted(ts, None, None)
+            elif kind == "token_usage_record" and has_records:
+                if pl.get("response_id") in seen:
+                    continue
+                seen.add(pl.get("response_id"))
+                u = pl.get("usage") or {}
+                inp, read, write = (int(u.get(k) or 0) for k in ("input_tokens", "cached_input_tokens", "cache_write_input_tokens"))
+                request(ts, inp - read - write, read, write, int(u.get("output_tokens") or 0), int(u.get("reasoning_output_tokens") or 0))
+            elif kind == "event_msg" and pl.get("type") == "token_count" and isinstance(pl.get("info"), dict):
+                info = pl["info"]
+                window = info.get("model_context_window") or window
+                tot = info.get("total_token_usage") or {}
+                if not has_records and tot:
+                    cur = {k: int(tot.get(k) or 0) for k in ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")}
+                    if prev_total and cur != prev_total:
+                        d = {k: cur[k] - prev_total[k] for k in cur}
+                        request(ts, d["input_tokens"] - d["cached_input_tokens"] - d["cache_write_input_tokens"], d["cached_input_tokens"],
+                                d["cache_write_input_tokens"], d["output_tokens"], d["reasoning_output_tokens"])
+                    elif not prev_total:
+                        request(ts, cur["input_tokens"] - cur["cached_input_tokens"] - cur["cache_write_input_tokens"], cur["cached_input_tokens"],
+                                cur["cache_write_input_tokens"], cur["output_tokens"], cur["reasoning_output_tokens"])
+                    prev_total = cur
+        elif agent == "gemini":
+            if rec.get("source") == "USER_EXPLICIT" and rec.get("type") == "USER_INPUT":
+                turn(prompt_text(str(rec.get("content") or "")), ts)
+            elif rec.get("source") == "MODEL" and "input_tokens" in rec:
+                request(ts, int(rec.get("input_tokens") or 0), int(rec.get("cache_read_tokens") or 0), 0,
+                        int(rec.get("output_tokens") or 0), 0)
+        else:
+            if rec.get("isSidechain"):
+                continue
+            if rec.get("type") == "system" and rec.get("subtype") == "compact_boundary":
+                meta = rec.get("compactMetadata") or {}
+                compacted(ts, meta.get("trigger"), meta.get("preTokens"))
+            elif rec.get("type") == "user" and not rec.get("isMeta") and not rec.get("isCompactSummary"):
+                c = (rec.get("message") or {}).get("content")
+                text = c if isinstance(c, str) else " ".join(p.get("text", "") for p in c or [] if isinstance(p, dict) and p.get("type") == "text")
+                if text.strip() and not text.lstrip().startswith(("<local-command", "<command-name", "<task-notification", "<system-reminder")):
+                    turn(prompt_text(text), ts)
+            elif rec.get("type") == "assistant":
+                msg = rec.get("message") or {}
+                u = msg.get("usage")
+                if not isinstance(u, dict) or msg.get("id") in seen:
+                    continue
+                seen.add(msg.get("id"))
+                think = int((u.get("output_tokens_details") or {}).get("thinking_tokens") or 0)
+                request(ts, int(u.get("input_tokens") or 0), int(u.get("cache_read_input_tokens") or 0),
+                        int(u.get("cache_creation_input_tokens") or 0), int(u.get("output_tokens") or 0), think)
+    turns = [t for t in turns if t["requests"]]
+    totals = {k: sum(t[k] for t in turns) for k in (*TOKEN_KINDS, "requests")}
+    inputs = totals["new"] + totals["cache_read"] + totals["cache_write"]
+    return {"agent": agent, "window": window, "totals": totals,
+            "total": inputs + totals["output"],
+            "cacheHit": round(100 * totals["cache_read"] / inputs, 1) if inputs else None,
+            "compactions": compactions, "turns": turns,
+            "thinkingKnown": agent != "gemini"}
+
+
+@app.get("/api/sessions/{name}/tokens")
+def api_session_tokens(name: str):
+    pane = find_pane(name) if NAME_RE.match(name) else None
+    if not pane:
+        raise HTTPException(404, "No such session.")
+    path = token_log(pane) if pane.get("agent") in ("claude", "codex", "gemini") else None
+    try:
+        size = path.stat().st_size if path else 0
+    except OSError:
+        size = 0
+    if not size:
+        raise HTTPException(404, "No token usage recorded for this session yet.")
+    cached = _reports.get(str(path))
+    if not cached or cached[0] != size:
+        cached = _reports[str(path)] = (size, token_report(path, pane["agent"]))
+    return {"session": name, **cached[1]}
+
+
 def tokens_poll() -> dict[str, dict]:
     out = {}
     for s in list_sessions():
