@@ -77,7 +77,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: start console
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
-    tasks = [asyncio.create_task(codex_watch()), asyncio.create_task(remind_watch()), asyncio.create_task(tokens_watch())]
+    tasks = [asyncio.create_task(codex_watch()), asyncio.create_task(remind_watch()), asyncio.create_task(tokens_watch()),
+             asyncio.create_task(usage_watch())]
     yield
     for task in tasks:
         task.cancel()
@@ -3650,6 +3651,274 @@ async def tokens_watch() -> None:
         except Exception as e:  # keep counting; one bad pass shouldn't stop it for good
             print("tokens_watch:", repr(e))
         await asyncio.sleep(5)
+
+
+# ---------------------------------------------------------------- usage history (graph)
+# Every request of the last USAGE_DAYS from all Claude, Codex and agy logs on this PC, kept in SQLite so a restart
+# reads only what was appended. Quota readings: Codex writes them into its logs; Claude and agy are sampled here.
+USAGE_DB = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "domus" / "usage.sqlite3"
+USAGE_DAYS = 30
+# From choco-bear/codex-usage v1.3: standard short-context USD per 1M tokens (uncached input, cached input, output),
+# December 9, 2026 snapshot, and the Ultrafast allowance multipliers of December 14, 2026.
+CODEX_RATES = {
+    "gpt-6.3-astra": (8, 0.40, 40), "gpt-6.2-astra": (8, 0.40, 40), "gpt-6.2-sol": (2, 0.10, 10),
+    "gpt-6.1-sol": (2, 0.10, 10), "gpt-6.1-terra": (1, 0.05, 5), "gpt-6-astra": (10, 1, 50), "gpt-6-sol": (2, 0.20, 10),
+    "gpt-6-luna": (0.10, 0.01, 0.50), "gpt-5.6-sol": (5, 0.50, 30), "gpt-5.6-terra": (2, 0.20, 12),
+    "gpt-5.6-luna": (0.20, 0.02, 1.20),
+}
+CODEX_ULTRAFAST = {"gpt-6.2-astra": 6, "gpt-6.2-sol": 6, "gpt-6-astra": 8, "gpt-6.1-sol": 8}
+USAGE_WINDOWS = {"5h": (5 * 3600, 900), "24h": (86400, 3600), "7d": (7 * 86400, 6 * 3600), "30d": (30 * 86400, 86400)}
+_usage_indexing = False
+
+
+def usage_db() -> sqlite3.Connection:
+    USAGE_DB.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(USAGE_DB, timeout=30)
+    db.executescript("""
+        create table if not exists files(path text primary key, offset integer, state text);
+        create table if not exists req(path text, key text, ts real, agent text, model text, tier text,
+            new integer, read integer, write integer, out integer, think integer, primary key(agent, key));
+        create index if not exists req_ts on req(ts);
+        create index if not exists req_path on req(path);
+        create table if not exists quota(agent text, ts real, five real, week real, primary key(agent, ts));""")
+    return db
+
+
+def iso_ts(value) -> float | None:
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def usage_files() -> list[tuple[str, Path]]:
+    """(agent, log) for every log touched within USAGE_DAYS."""
+    since = time.time() - USAGE_DAYS * 86400
+    found = [("claude", p) for p in PROJECTS.rglob("*.jsonl")]  # includes subagent logs below a conversation
+    found += [("codex", p) for root in (CODEX_SESSIONS, CODEX_SESSIONS.parent / "archived_sessions")
+              for p in root.rglob("rollout-*.jsonl")]
+    found += [("gemini", p) for p in (AGY_DIR / "brain").glob("*/.system_generated/logs/transcript_full.jsonl")]
+    # shortcut: Codex/agy profile homes (profile_transcript_dir) are not scanned; add them if profiles get real use
+    out = []
+    for agent, p in found:
+        with contextlib.suppress(OSError):
+            if p.stat().st_mtime >= since:
+                out.append((agent, p))
+    return out
+
+
+def usage_rows(agent: str, line: bytes, st: dict, path: str = "") -> tuple[list[tuple], list[tuple]]:
+    """(requests, quota readings) in one log line. st carries a file's running state (Codex model, tier, totals).
+    Keys are unique across files: a resumed or forked conversation copies earlier responses into its new log."""
+    if agent == "claude" and b'"usage"' not in line:
+        return [], []
+    if agent == "gemini" and b"input_tokens" not in line:
+        return [], []
+    if agent == "codex" and not any(k in line for k in (b"token_", b"thread_settings", b"turn_context")):
+        return [], []
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return [], []
+    if not isinstance(rec, dict):
+        return [], []
+    if agent == "claude":
+        msg = rec.get("message") or {}
+        u = msg.get("usage") if rec.get("type") == "assistant" else None
+        ts = iso_ts(rec.get("timestamp"))
+        if not isinstance(u, dict) or not msg.get("id") or ts is None:
+            return [], []
+        think = int((u.get("output_tokens_details") or {}).get("thinking_tokens") or 0)
+        return [(msg["id"], ts, msg.get("model") or "", str(u.get("speed") or ""), int(u.get("input_tokens") or 0),
+                 int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0),
+                 int(u.get("output_tokens") or 0), think)], []
+    if agent == "gemini":
+        ts = iso_ts(rec.get("created_at"))
+        if rec.get("source") != "MODEL" or ts is None:
+            return [], []
+        return [(f"{path}:s{rec.get('step_index')}", ts, rec.get("model") or "", "", int(rec.get("input_tokens") or 0),
+                 int(rec.get("cache_read_tokens") or 0), 0, int(rec.get("output_tokens") or 0), 0)], []
+    kind, pl, ts = rec.get("type"), rec.get("payload") or {}, iso_ts(rec.get("timestamp"))
+    if kind == "turn_context":
+        st["model"] = pl.get("model") or st.get("model", "")
+        st["tier"] = pl.get("service_tier") or st.get("tier", "")
+    if kind == "event_msg" and pl.get("type") == "thread_settings_applied":
+        ts_ = pl.get("thread_settings") or {}
+        st["tier"] = ts_.get("service_tier") or st.get("tier", "")
+        st["model"] = ts_.get("model") or st.get("model", "")
+    if ts is None:
+        return [], []
+    reqs, quota = [], []
+    fields = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")
+
+    def row(key, u, model, tier):
+        inp, read, write, out, think = (int(u.get(k) or 0) for k in fields)
+        return (key, ts, model or st.get("model", ""), tier or st.get("tier", ""), max(0, inp - read - write), read, write, out, think)
+
+    if kind == "token_usage_record" and pl.get("response_id"):
+        st["records"] = True
+        reqs.append(row(pl["response_id"], pl.get("usage") or {}, pl.get("model"), pl.get("service_tier")))
+    elif kind == "event_msg" and pl.get("type") == "token_count":
+        info, rl = pl.get("info") or {}, pl.get("rate_limits") or {}
+        tot = info.get("total_token_usage") if isinstance(info, dict) else None
+        if tot and not st.get("records"):  # older logs: only the running total, so count its growth
+            cur = {k: int(tot.get(k) or 0) for k in fields}
+            prev = st.get("total") or {k: 0 for k in fields}
+            if cur != prev:
+                reqs.append(row(f"{path}:d{rec.get('ordinal', ts)}", {k: cur[k] - prev[k] for k in fields}, None, None))
+            st["total"] = cur
+        windows = {int(w.get("window_minutes") or 0): w.get("used_percent") for w in (rl.get("primary"), rl.get("secondary")) if isinstance(w, dict)}
+        if windows.get(300) is not None or windows.get(10080) is not None:
+            quota.append(("codex", ts, windows.get(300), windows.get(10080)))
+    return reqs, quota
+
+
+def usage_scan() -> None:
+    db = usage_db()
+    try:
+        known = {p: (off, json.loads(stj or "{}")) for p, off, stj in db.execute("select path, offset, state from files")}
+        for agent, path in usage_files():
+            key = str(path)
+            off, st = known.get(key, (0, {}))
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            if size < off:  # rewritten: start over
+                db.execute("delete from req where path = ?", (key,))
+                off, st = 0, {}
+            if size == off:
+                continue
+            had_records = st.get("records")
+            with open(path, "rb") as fh:
+                fh.seek(off)
+                data = fh.read(size - off)
+            end = data.rfind(b"\n") + 1
+            reqs, quota = [], []
+            for line in data[:end].splitlines():
+                r, q = usage_rows(agent, line, st, key)
+                reqs += r
+                quota += q
+            if st.get("records") and not had_records:  # per-response records arrived: drop the running-total estimate
+                db.execute("delete from req where path = ? and key like ?", (key, f"{key}:d%"))
+            db.executemany("insert or ignore into req values (?,?,?,?,?,?,?,?,?,?,?)",
+                           [(key, r[0], r[1], agent, r[2], r[3], r[4], r[5], r[6], r[7], r[8]) for r in reqs])
+            db.executemany("insert or ignore into quota values (?,?,?,?)", quota)
+            db.execute("insert or replace into files values (?,?,?)", (key, off + end, json.dumps(st)))
+            db.commit()
+        cutoff = time.time() - (USAGE_DAYS + 1) * 86400
+        db.execute("delete from req where ts < ?", (cutoff,))
+        db.execute("delete from quota where ts < ?", (cutoff,))
+        db.commit()
+    finally:
+        db.close()
+
+
+def usage_sample() -> None:
+    """Claude and agy only report quota live: keep a reading every few minutes (Codex logs its own)."""
+    u = api_usage()
+    db = usage_db()
+    try:
+        for agent in ("claude", "gemini"):
+            q = u.get(agent)
+            if q and (q.get("five") is not None or q.get("week") is not None):
+                db.execute("insert or ignore into quota values (?,?,?,?)", (agent, time.time(), q.get("five"), q.get("week")))
+        db.commit()
+    finally:
+        db.close()
+
+
+async def usage_watch() -> None:
+    global _usage_indexing
+    last_sample = 0.0
+    while True:
+        try:
+            _usage_indexing = True
+            await asyncio.to_thread(usage_scan)
+        except Exception as e:  # keep indexing; one bad pass shouldn't stop the graph for good
+            print("usage_watch:", repr(e))
+        finally:
+            _usage_indexing = False
+        if time.monotonic() - last_sample >= 600:
+            last_sample = time.monotonic()
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(usage_sample)
+        await asyncio.sleep(60)
+
+
+def codex_usd(model: str, tier: str, new: int, read: int, write: int, out: int) -> tuple[float | None, float | None]:
+    """(API-equivalent USD, the same weighted by the Ultrafast allowance multiplier), as codex-usage prices them."""
+    rates = CODEX_RATES.get(model)
+    if not rates:
+        return None, None
+    usd = ((new + write) * rates[0] + read * rates[1] + out * rates[2]) / 1e6
+    if tier == "ultrafast":
+        mult = CODEX_ULTRAFAST.get(model)
+        return usd, usd * mult if mult else None
+    return usd, usd
+
+
+def quota_used(points: list[tuple[float, float | None]]) -> float | None:
+    """Percentage points of a quota used across readings: the sum of rises (a reset drops it back)."""
+    vals = [v for _, v in points if v is not None]
+    if len(vals) < 2:
+        return None
+    return round(sum(max(0.0, b - a) for a, b in zip(vals, vals[1:])), 1)
+
+
+@app.get("/api/usage/history")
+def api_usage_history(window: str = "24h"):
+    if window not in USAGE_WINDOWS:
+        raise HTTPException(400, "Use a window of 5h, 24h, 7d or 30d.")
+    span, step = USAGE_WINDOWS[window]
+    now = time.time()
+    off = time.localtime(now).tm_gmtoff
+    start = (int(now + off - span) // step + 1) * step - off  # bucket edges on local time
+    buckets = [{"t": start + i * step} for i in range(int((now - start) // step) + 1)]
+    agents = {a: {"tokens": 0, "new": 0, "read": 0, "write": 0, "out": 0, "think": 0, "requests": 0} for a in ("claude", "codex", "gemini")}
+    codex = {"usd": 0.0, "allowanceUsd": 0.0, "priorityTokens": 0, "ultrafastTokens": 0, "unpriced": []}
+    db = usage_db()
+    try:
+        rows = db.execute("""select agent, cast((ts - ?) / ? as integer), model, tier, sum(new), sum(read), sum(write),
+                             sum(out), sum(think), count(*) from req where ts >= ? group by 1, 2, 3, 4""", (start, step, start)).fetchall()
+        qrows = db.execute("select agent, ts, five, week from quota where ts >= ? order by ts", (start,)).fetchall()
+    finally:
+        db.close()
+    for agent, i, model, tier, new, read, write, out, think, n in rows:
+        if agent not in agents or not 0 <= i < len(buckets):
+            continue
+        tokens = new + read + write + out
+        for tgt in (agents[agent], buckets[i].setdefault(agent, {"tokens": 0, "new": 0, "read": 0, "write": 0, "out": 0, "think": 0, "requests": 0})):
+            for k, v in zip(("tokens", "new", "read", "write", "out", "think", "requests"), (tokens, new, read, write, out, think, n)):
+                tgt[k] += v
+        if agent == "codex":
+            usd, allowance = codex_usd(model, tier, new, read, write, out)
+            b = buckets[i]["codex"]
+            if usd is None:
+                if model and model not in codex["unpriced"]:
+                    codex["unpriced"].append(model)
+            else:
+                codex["usd"] += usd
+                b["usd"] = round(b.get("usd", 0) + usd, 4)
+            if allowance is not None:
+                codex["allowanceUsd"] += allowance
+                b["allowanceUsd"] = round(b.get("allowanceUsd", 0) + allowance, 4)
+            codex["priorityTokens" if tier == "priority" else "ultrafastTokens" if tier == "ultrafast" else "_"] = \
+                codex.get("priorityTokens" if tier == "priority" else "ultrafastTokens" if tier == "ultrafast" else "_", 0) + tokens
+    codex.pop("_", None)
+    codex["usd"], codex["allowanceUsd"] = round(codex["usd"], 2), round(codex["allowanceUsd"], 2)
+    quota: dict[str, list] = {"claude": [], "codex": [], "gemini": []}
+    for agent, ts, five, week in qrows:
+        if agent in quota:
+            quota[agent].append([round(ts), five, week])
+    for agent, a in agents.items():
+        pts = quota[agent]
+        a["weekUsed"] = quota_used([(t, w) for t, _, w in pts])
+        a["fiveUsed"] = quota_used([(t, f) for t, f, _ in pts])
+        # how much of the weekly quota a million tokens took in this window
+        a["weekPerMillion"] = round(a["weekUsed"] / (a["tokens"] / 1e6), 3) if a["weekUsed"] is not None and a["tokens"] else None
+    return {"window": window, "start": start, "end": now, "step": step, "indexing": _usage_indexing,
+            "agents": agents, "codex": codex, "buckets": buckets, "quota": quota}
 
 
 async def codex_watch() -> None:
