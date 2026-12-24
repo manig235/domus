@@ -345,6 +345,17 @@ sub("a5", {**base, "description": "Stopped", "model": "opus", "stoppedByUser": T
 got = [(x["id"], x["title"], x["model"], x["effort"], x["running"]) for x in server.subagents_for(parent, "claude")]
 assert got == [("a1", "Running one", "opus", "medium", True), ("a5", "Stopped", "opus", "", False),
                ("a2", "Done one", "sonnet", "", False), ("a3", "Fork", "claude-opus-5-5", "", False)], got
+# a session whose own turn ended shows Running while a subagent works, but still says when it needs the user
+pane = {"name": "subs", "agent": "claude", "path": "/w", "activity": now}
+with patch.object(server, "transcript_for", return_value=parent), patch.dict(server._status, clear=True):
+    assert server.shown_status(pane)["state"] == "running"  # nothing reported yet (Domus restarted)
+    for state, want in (("done", "running"), ("idle", "running"), ("waiting", "waiting")):
+        server._status["subs"] = {"state": state, "ts": 7, "message": "m"}
+        got = server.shown_status(pane)
+        assert (got["state"], got["ts"], got["message"], "subs" in got) == (want, 7, "m", want != state), got
+    server._status["subs"]["state"] = "done"
+    with patch.object(server, "SUB_LIVE", 0):  # none running
+        assert server.shown_status(pane)["state"] == "done"
 assert server.subagents_for(None, "claude") == [] and server.subagents_for(parent, "gemini") == []
 c = server.SidechainChat(sd / "agent-a1.jsonl")
 c.update()

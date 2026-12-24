@@ -56,6 +56,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
   - One hook judges first and alerts second. A separate Stop hook would run in parallel, so the phone would get "done" for a turn that goes on. The Stop hook needs a 60 s timeout in `~/.claude/settings.json`.
   - The judge reads `~/AGENTS.md` and the project's `AGENTS.md`, so a rule like "push without asking" there makes it continue more often.
   - On 60 past stops where the user answered "go", it continued 8. Most of the rest were push, release or delete questions.
+- **Running includes subagents** (user decision 2026-12-24): a Claude or Codex session whose own turn ended shows Running while a subagent it started still works (`shown_status`). `_status` keeps what the agent reported, and alerts still follow that, so "done" can arrive while the badge says Running.
 - **Missed alerts** (user decision 2026-12-22): an alert is sent once more after 10 minutes unless the user looked at the session (`/seen`) or answered. On desktop only input counts as looking, because the window can stay open with nobody there.
 - **Choice prompts:** `screen_choices` reads them off the tmux screen and shows them as buttons. These are Claude permission and `AskUserQuestion` prompts, and Codex approvals. Antigravity's `ask_question` layout is not handled yet.
 

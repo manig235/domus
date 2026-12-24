@@ -403,6 +403,18 @@ def api_update():
     return {"current": WINDOWS_VERSION, **(found if newer else {})}
 
 
+def shown_status(s: dict) -> dict | None:
+    """The state to show for a tmux session: what its agent last reported, corrected for a stop no hook reports."""
+    st = _status.get(s["name"])
+    if st and st["state"] == "running" and time.time() - max(st["ts"], s["activity"]) > 90:
+        st = {**st, "state": "idle"}  # no output for 90s: interrupted with Esc (no Stop hook fires)
+    if s.get("agent") in ("claude", "codex") and (not st or st["state"] in ("done", "idle")):
+        # its own turn ended, but subagents it started are still working; "subs" tells the page the reply is there to read
+        if any(sub["running"] for sub in subagents_for(transcript_for(s), s["agent"], s.get("profile", ""))):
+            st = {"ts": 0, "message": "", **(st or {}), "state": "running", "subs": True}
+    return st
+
+
 @app.get("/api/sessions")
 def api_sessions():
     every = list_sessions()
@@ -413,11 +425,8 @@ def api_sessions():
             directory = profile_transcript_dir("gemini", profile) if profile else AGY_DIR
             settings = _load_json(directory / "settings.json") if directory else {}
             s["immediate"] = isinstance(settings, dict) and settings.get("queuedMessages") == "send-immediately"
+        s["status"] = shown_status(s)  # before tilde: the transcript lookup needs the real path
         s["path"] = tilde(s["path"])
-        st = _status.get(s["name"])
-        if st and st["state"] == "running" and time.time() - max(st["ts"], s["activity"]) > 90:
-            st = {**st, "state": "idle"}  # no output for 90s: interrupted with Esc (no Stop hook fires)
-        s["status"] = st
         if s["name"] in _tokens:
             s["tokens"] = _tokens[s["name"]]
     live = {s["name"] for s in every}
@@ -2039,7 +2048,7 @@ def api_chat(name: str, since: str = "", fb: int = 0, coach: str = "", transcrip
     path = transcript_for(pane)
     if transcript:
         return chat_response(path, pane["agent"], "", None, transcript_only=True)
-    r = chat_response(path, pane["agent"], since, _status.get(name), fb, True, coach)
+    r = chat_response(path, pane["agent"], since, None if pane.get("host") else shown_status(pane), fb, True, coach)
     profile = pane.get("profile", "")
     scope = {"profile": profile, "profileLabel": pane.get("profileLabel", "")}
     if pane.get("host"):

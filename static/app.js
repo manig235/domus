@@ -457,7 +457,7 @@ let seenKey = "";
 function markSeen() {
   const name = desk.on ? desk.panes[desk.focused]?.s.name : state.current;
   const st = state.sessions.find((s) => s.name === name)?.status;
-  if (document.visibilityState !== "visible" || !st || !["done", "waiting"].includes(st.state)) return;
+  if (document.visibilityState !== "visible" || !st || !(st.subs || ["done", "waiting"].includes(st.state))) return;
   const key = `${name} ${st.ts}`;
   if (key === seenKey) return;
   seenKey = key;
@@ -3814,7 +3814,7 @@ function groupsHTML(shown, pastShown, phone) {
     const st = agent && agent !== "shell" ? s.status : null;
     const where = shown.has(s.name) ? `<span class="badge brand" title="In pane ${shown.get(s.name) + 1}">${shown.get(s.name) + 1}</span>` : "";
     const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? `${s.attached} attached` : "Attached"}</span>` : "";
-    const preview = phone && st?.message && (st.state === "done" || st.state === "waiting") ? `<span class="preview">${esc(st.message)}</span>` : "";
+    const preview = phone && st?.message && (st.subs || st.state === "done" || st.state === "waiting") ? `<span class="preview">${esc(st.message)}</span>` : "";
     return `<div class="ds${shown.has(s.name) ? " shown" : ""}${desk.alerts.has(s.name) ? " alert" : ""}"${drag} data-name="${esc(s.name)}">
       <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${s.away ? `<span class="agent-ic" role="img" aria-label="Away" title="Away: Claude keeps going until it needs your decision">${I.moon}</span>` : ""}${winBadge(s)}${where}${att}</span>${s.host ? `<span class="desc">${esc(s.path)}</span>` : AGENT_NAMES[agent] ? (s.model || s.effort ? `<span class="desc">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") : `<span class="desc">${esc(agent || s.command)}</span>`}${preview}</button>
       ${s.host ? "" : `<button type="button" class="icon-btn" data-rename aria-label="Rename ${esc(s.name)}" title="Rename">${I.edit}</button>`}
