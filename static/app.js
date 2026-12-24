@@ -25,6 +25,7 @@ const I = {
   trash: svg('<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l.8 11.2A2 2 0 0 0 9.3 20h5.4a2 2 0 0 0 2-1.8L17.5 7M9 7V4.5h6V7"/>'),
   open: svg('<path d="M14 4.5h5.5V10M19.5 4.5L11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>'),
   text: svg('<path d="M4.5 6h15M4.5 10h15M4.5 14h10M4.5 18h7"/>'),
+  chart: svg('<path d="M5 20v-7M12 20V4M19 20V9" stroke-width="3"/>'),
   check: svg('<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M8 12.3l2.7 2.7L16 9.7" stroke="#1b1c1e" stroke-width="2"/>'),
   upload: svg('<path d="M12 15.5V4.5M7 9l5-5 5 5"/><path d="M4.5 15v2.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V15"/>'),
   chat: svg('<path d="M20 12a7.5 7.5 0 0 1-11 6.6L4.5 20l1.4-4.2A7.5 7.5 0 1 1 20 12z"/>'),
@@ -90,6 +91,7 @@ setIcon("#btn-font-down", I.fontDown);
 setIcon("#reader-bottom", I.down);
 setIcon("#btn-font-up", I.fontUp);
 setIcon("#btn-term-more", I.more);
+setIcon("#token-close", I.close);
 setIcon("#btn-attach", I.clip);
 setIcon("#btn-send", I.send);
 $("#btn-new").innerHTML = I.plus + "<span>New session</span>";
@@ -453,6 +455,143 @@ function renderTokens(el, t, short = false) {
   el.append(" tok · ", ctx);
 }
 
+/* ------------------------------------------------------------ session token report */
+const tokenDialog = $("#token-dialog");
+const tokenKinds = [
+  ["new", "New input"], ["cache_read", "Cache read"], ["cache_write", "Cache write"], ["output", "Output"],
+];
+const tokenDate = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function tokenTime(ts) {
+  const date = new Date(ts);
+  if (!ts || isNaN(date.getTime())) return "<time>—</time>";
+  return `<time datetime="${date.toISOString()}" title="${esc(date.toLocaleString())}">${tokenDate.format(date)}</time>`;
+}
+
+function tokenCount(n) {
+  return n == null ? "—" : `<span title="${exactTokens.format(n)}">${compactTokens(n)}</span>`;
+}
+
+function renderTokenAgent(agent) {
+  $("#token-agent").innerHTML = agentIcon(agent) + esc(AGENT_NAMES[agent] || agent);
+}
+
+// Thinking is already included in output, so only the four additive kinds make up the bar.
+function tokenBar(counts) {
+  return tokenKinds.map(([key, label]) =>
+    `<i data-kind="${key}" style="flex-grow:${counts[key]}" title="${label}: ${exactTokens.format(counts[key])}"></i>`).join("");
+}
+
+function tokenBreakdown(counts, total, thinkingKnown) {
+  return [...tokenKinds, ["thinking", "Thinking"]].map(([key, label]) => {
+    const n = key === "thinking" && !thinkingKnown ? null : counts[key];
+    const pct = total && n != null ? n * 100 / total : null;
+    const share = pct == null ? "—" : pct > 0 && pct < 0.1 ? "&lt;0.1%" : Math.round(pct * 10) / 10 + "%";
+    return `<div data-kind="${key}"><span>${label}</span><b>${tokenCount(n)}</b><span>${share}</span></div>`;
+  }).join("");
+}
+
+function renderTokenSummary(report) {
+  const { agent, total, totals, cacheHit, compactions, turns } = report;
+  renderTokenAgent(agent);
+  $("#token-total").innerHTML = tokenCount(total);
+  $("#token-hit").textContent = cacheHit == null ? "—" : cacheHit + "%";
+  $("#token-requests").innerHTML = tokenCount(totals.requests);
+  $("#token-breakdown .token-bar").innerHTML = tokenBar(totals);
+  $("#token-breakdown .token-kinds").innerHTML = tokenBreakdown(totals, total, report.thinkingKnown);
+  $("#compaction-count").textContent = compactions.length;
+  $("#no-compactions").hidden = !!compactions.length;
+  $(".token-compactions").innerHTML = compactions.slice().reverse().map(c => {
+    const trigger = { auto: "Auto", manual: "Manual" }[c.trigger] || "—";
+    return `<div>${tokenTime(c.ts)}<span class="badge neutral">${trigger}</span>
+      <b>${tokenCount(c.before)} → ${tokenCount(c.after)}</b></div>`;
+  }).join("");
+  $("#turn-count").textContent = turns.length;
+  $("#no-turns").hidden = !!turns.length;
+}
+
+function renderTokenTurn(row, turn, report) {
+  const total = turn.new + turn.cache_read + turn.cache_write + turn.output;
+  const prompt = esc(turn.prompt || "No prompt recorded");
+  const limit = report.window ? " / " + tokenCount(report.window) : "";
+  $("summary", row).innerHTML = `<span class="token-prompt" title="${prompt}">${prompt}</span>
+    ${tokenTime(turn.ts)}<b>${tokenCount(total)}</b>
+    <span class="token-bar" aria-hidden="true">${tokenBar(turn)}</span>${I.chevronR}`;
+  $(".token-turn-info", row).innerHTML = `
+    <div class="token-kinds">${tokenBreakdown(turn, total, report.thinkingKnown)}</div>
+    <div class="t-caption1">${tokenCount(turn.requests)} ${turn.requests === 1 ? "request" : "requests"} · Peak context ${tokenCount(turn.peak)}${limit}</div>`;
+}
+
+function openTokenReport(name) {
+  const list = $("#token-turns"), more = $("#token-more"), status = $("#token-status");
+  const controller = new AbortController();
+  const pageSize = 50;
+  let timer, report, first;
+  $("#token-session").textContent = bare(name);
+  renderTokenAgent(agentOf(sessionInfo(name)));
+  $("#token-content").hidden = true;
+  status.textContent = "Loading token report…";
+  tokenDialog.showModal();
+  $("#token-body").scrollTop = 0;
+
+  function showTurns(next) {
+    // Logs grow in chronological order. Keep the oldest visible index and reuse details
+    // nodes so new turns can arrive above the reader without closing or moving the open turn.
+    const turns = next.turns;
+    if (!report || turns.length < report.turns.length) {
+      list.replaceChildren();
+      first = Math.max(0, turns.length - pageSize);
+    }
+    for (let i = turns.length - 1; i >= first; i--) {
+      let row = list.children[turns.length - 1 - i];
+      if (!row || +row.dataset.index !== i) {
+        const detail = document.createElement("details");
+        detail.dataset.index = i;
+        detail.innerHTML = '<summary></summary><div class="token-turn-info"></div>';
+        row = list.insertBefore(detail, row || null);
+      } else if (report.window === next.window && report.thinkingKnown === next.thinkingKnown &&
+                 JSON.stringify(report.turns[i]) === JSON.stringify(turns[i])) continue;
+      renderTokenTurn(row, turns[i], next);
+    }
+    more.hidden = !first;
+    report = next;
+  }
+  more.addEventListener("click", () => {
+    first = Math.max(0, first - pageSize);
+    showTurns(report);
+  }, { signal: controller.signal });
+
+  async function refresh() {
+    try {
+      const next = await api(`/api/sessions/${encodeURIComponent(name)}/tokens`, { signal: controller.signal });
+      if (controller.signal.aborted || !tokenDialog.open) return;
+      status.textContent = "";
+      renderTokenSummary(next);
+      showTurns(next);
+      $("#token-content").hidden = false;
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      status.textContent = err.message;
+      if (err.status === 404) $("#token-content").hidden = true;
+    }
+    timer = setTimeout(refresh, 10000);
+  }
+  tokenDialog.addEventListener("close", () => {
+    clearTimeout(timer);
+    controller.abort();
+    list.replaceChildren();
+  }, { once: true });
+  refresh();
+}
+
+$("#token-close").onclick = () => tokenDialog.close();
+$("#term-tokens").onclick = () => openTokenReport(state.current);
+const tokenMenuItem = (name) => ({
+  icon: I.chart, label: "Token report", dialog: true, onClick: () => openTokenReport(name),
+});
+
 function sessionMenu(name) {
   const s = state.sessions.find((x) => x.name === name);
   menu({
@@ -460,6 +599,7 @@ function sessionMenu(name) {
     desc: s ? `${s.path} · ${s.command}` : "",
     items: [
       { icon: I.open, label: "Open", onClick: () => openSession(name) },
+      tokenMenuItem(name),
       ...awayMenuItem(name),
       ...pcsMenuItems(),
       ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
@@ -2415,6 +2555,7 @@ $("#btn-term-more").addEventListener("click", () => {
     title: name,
     desc: tokenDetails(sessionInfo(name)?.tokens),
     items: [
+      tokenMenuItem(name),
       {
         icon: I.text, label: "Screen text", desc: "Select and copy what's on screen",
         onClick: () => {
@@ -3188,7 +3329,7 @@ function buildDesk() {
         </div>
         <div class="pane-info">
           <div class="pane-title"><span class="pane-name"></span><button type="button" class="icon-btn" data-rename aria-label="Rename" title="Rename">${I.edit}</button><span class="pane-tags"></span></div>
-          <span class="tokens t-caption1"></span>
+          <button type="button" class="tokens t-caption1" aria-haspopup="dialog" aria-label="Token report"></button>
         </div>
         <div class="pane-actions">
           <select class="sel pane-model" aria-label="Model of pane ${i + 1}" title="Model for this session only" hidden></select>
@@ -3237,6 +3378,7 @@ function buildDesk() {
     }
     q("[data-back]").addEventListener("click", () => recallPane(p, 0));
     q("[data-stack]").addEventListener("click", (e) => openStack(p, e.currentTarget));
+    q(".tokens").addEventListener("click", () => openTokenReport(p.s.name));
     p.s.loadDraft();
     q("[data-go]").addEventListener("click", () => { p.s.sendCompose(true); p.s.el.compose.focus(); });
     q(".seg").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) setPaneMode(p, b.dataset.mode); });

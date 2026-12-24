@@ -91,7 +91,7 @@
     <button class="icon-btn" id="btn-font-down" aria-label="Smaller text"></button>
     <button class="icon-btn" id="btn-font-up" aria-label="Larger text"></button>
     <button class="icon-btn" id="btn-term-more" aria-label="More"></button>
-    <span class="tokens t-caption1" id="term-tokens"></span>
+    <button type="button" class="tokens t-caption1" id="term-tokens" aria-haspopup="dialog" aria-label="Token report"></button>
   </header>
   <div id="term-wrap">
     <div id="term"></div>
@@ -294,6 +294,44 @@
     <button type="button" class="btn md outlined assistive" id="setup-dismiss">Done</button>
     <button type="button" class="btn md solid primary" id="setup-start">New shell session</button>
   </footer>
+</dialog>
+
+<dialog id="token-dialog" lang="en" aria-labelledby="token-title" aria-describedby="token-session">
+  <header class="account-head">
+    <div>
+      <h2 class="t-heading2" id="token-title" tabindex="-1" autofocus>Token report</h2>
+      <div class="t-label2" id="token-session"></div>
+    </div>
+    <span class="badge neutral" id="token-agent"></span>
+    <button type="button" class="icon-btn" id="token-close" aria-label="Close token report"></button>
+  </header>
+  <div class="account-body" id="token-body">
+    <p class="t-label1" id="token-status" role="status"></p>
+    <div id="token-content" hidden>
+      <div class="token-stats">
+        <div><span class="t-label2">Total tokens</span><strong class="t-title3" id="token-total"></strong></div>
+        <div><span class="t-label2">Cache hit</span><strong class="t-title3" id="token-hit"></strong></div>
+        <div><span class="t-label2">Requests</span><strong class="t-title3" id="token-requests"></strong></div>
+      </div>
+      <section id="token-breakdown" aria-labelledby="breakdown-title">
+        <h3 class="t-headline2" id="breakdown-title">Breakdown</h3>
+        <div class="token-bar" aria-hidden="true"></div>
+        <div class="token-kinds"></div>
+      </section>
+      <section>
+        <h3 class="t-headline2">Compactions <span class="badge neutral" id="compaction-count"></span></h3>
+        <p class="t-label2" id="no-compactions">No compactions recorded.</p>
+        <div class="list token-compactions"></div>
+      </section>
+      <section>
+        <h3 class="t-headline2">Turns <span class="badge neutral" id="turn-count"></span></h3>
+        <p class="t-label2" id="no-turns">No turns recorded.</p>
+        <div class="list" id="token-turns"></div>
+        <button type="button" class="btn sm outlined assistive" id="token-more">Show more</button>
+      </section>
+      <p class="t-caption1 token-note">Counts come from the CLI's own log on this computer. The compaction summary request itself isn't logged.</p>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="pcs-dialog" lang="en" aria-labelledby="pcs-title">
