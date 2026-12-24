@@ -23,7 +23,7 @@ const path = require("node:path");
     await page.addInitScript(() => {
       localStorage.setupDismissed = "1";
       window.EventSource = class { addEventListener() {} close() {} };
-      window.WebSocket = class { close() {} };
+      window.WebSocket = class { static OPEN = 1; close() {} }; // never open, so the page must not send
       window.open = url => { window.popupURL = url; return {}; };
     });
     const ready = () => page.waitForFunction(() => desk.built && state.sessions.length);

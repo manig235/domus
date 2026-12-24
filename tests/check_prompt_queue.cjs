@@ -10,6 +10,7 @@ async function check(browser, mobile) {
     hasTouch: mobile, isMobile: mobile, userAgent: mobile ? "Android Mobile" : "Mozilla/5.0 (Windows NT 10.0)" });
   page.setDefaultTimeout(4500);
   const errors = [], rewrites = [];
+  let otherAgent = "gemini";
   page.on("pageerror", e => errors.push(e.message));
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
@@ -26,7 +27,7 @@ async function check(browser, mobile) {
         route.fulfill({status:502,json:{detail:"offline"}});
     }
     if (url.pathname.startsWith("/api/")) return route.fulfill({json:{
-      sessions: ["first", "other"].map(name => ({ name, agent:name === "other" ? "gemini" : "codex", path:"~/project", activity:1 })),
+      sessions: ["first", "other"].map(name => ({ name, agent:name === "other" ? otherAgent : "codex", path:"~/project", activity:1 })),
       providers:{codex:true}, folders:[], accounts:[], profiles:[], items:[], same:true,
     }});
     return route.fulfill({path:path.join(__dirname, "../static", url.pathname === "/" ? "index.html" : url.pathname)});
@@ -186,10 +187,9 @@ async function check(browser, mobile) {
     return [[...el.querySelectorAll("a")].map(a => a.getAttribute("href")), el.querySelector("img").getAttribute("src")];
   });
   assert.deepEqual(links, [["/api/chat-file?session=first&path=%2Fproject%2Fnotes.sty","/api/chat-file?session=first&path=figures%2Ftest+plot.png","https://example.com"],"/api/chat-file?session=first&path=figures%2Ftest+plot.png"]);
-  await page.evaluate(() => {
-    sessionInfo("other").agent = "claude";
-    socket.screen("❯ ");
-  });
+  otherAgent = "claude"; // from the server: the 4 s poll would undo a change made in the page
+  await page.evaluate(async () => { await loadSessions(); socket.screen("❯ "); });
+  await page.waitForFunction(() => sessionInfo("other").agent === "claude");
   await send("claude guidance");
   await page.waitForFunction(n => inputs.length >= n+2, expected.length);
   assert.equal(await popup.count(),0);
@@ -202,7 +202,7 @@ async function check(browser, mobile) {
   assert.deepEqual(await page.evaluate(() => inputs),expected);
   assert.equal(await popup.count(),0);
   await page.evaluate(() => socket.screen("❯ "));
-  await page.waitForTimeout(120);
+  await page.waitForFunction(() => (desk.on ? desk.panes[0].s : M).dismissedHint === null);
   await page.evaluate(() => socket.screen("❯ \r\n↑ to edit queued messages"));
   await popup.locator("[data-wait]").click();
   await page.waitForTimeout(200);
