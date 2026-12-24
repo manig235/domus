@@ -77,7 +77,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: start console
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
-    tasks = [asyncio.create_task(codex_watch()), asyncio.create_task(remind_watch())]
+    tasks = [asyncio.create_task(codex_watch()), asyncio.create_task(remind_watch()), asyncio.create_task(tokens_watch())]
     yield
     for task in tasks:
         task.cancel()
@@ -418,6 +418,8 @@ def api_sessions():
         if st and st["state"] == "running" and time.time() - max(st["ts"], s["activity"]) > 90:
             st = {**st, "state": "idle"}  # no output for 90s: interrupted with Esc (no Stop hook fires)
         s["status"] = st
+        if s["name"] in _tokens:
+            s["tokens"] = _tokens[s["name"]]
     live = {s["name"] for s in every}
     for gone in [k for k in _status if k not in live]:
         del _status[gone]
@@ -3363,6 +3365,93 @@ def codex_poll(seen: dict[str, tuple[str, int, bool]]) -> list[tuple[str, str, s
             waiting = bool(prompt)
         seen[name] = (str(path), offset + end, waiting)
     return out
+
+
+# ---------------------------------------------------------------- live token usage
+# Per session: tokens the conversation has used (input incl. cached + output, per request) and the size of the
+# last request (how full the context is). Read from each CLI's own log, only the bytes appended since last time.
+_tokens: dict[str, dict] = {}                 # session -> {"total", "context", "window"}
+_token_files: dict[str, dict] = {}           # log path -> {"offset", "total", "context", "window", "last_id"}
+
+
+def token_log(pane: dict) -> Path | None:
+    path = transcript_for(pane)
+    if path and pane.get("agent") == "gemini":  # agy: the .db names the conversation; tokens are in its brain log
+        path = path.parent.parent / "brain" / path.stem / ".system_generated" / "logs" / "transcript_full.jsonl"
+    return path
+
+
+def add_tokens(acc: dict, agent: str, rec: dict) -> None:
+    if agent == "codex":
+        info = (rec.get("payload") or {}).get("info") if rec.get("type") == "event_msg" else None
+        if isinstance(info, dict) and info.get("total_token_usage"):
+            acc["total"] = int(info["total_token_usage"].get("total_tokens") or 0)  # codex keeps a running total
+            acc["context"] = int((info.get("last_token_usage") or {}).get("total_tokens") or 0)
+            acc["window"] = info.get("model_context_window") or acc.get("window")
+    elif agent == "gemini":
+        if rec.get("source") == "MODEL" and "input_tokens" in rec:
+            # agy counts cached input apart from input_tokens
+            n = sum(int(rec.get(k) or 0) for k in ("input_tokens", "cache_read_tokens", "output_tokens"))
+            acc["total"] += n
+            acc["context"] = n
+    else:
+        msg = rec.get("message") or {}
+        u = msg.get("usage") if rec.get("type") == "assistant" and not rec.get("isSidechain") else None
+        # one API response is split over several records that repeat its usage: count each message id once
+        if isinstance(u, dict) and msg.get("id") != acc.get("last_id"):
+            n = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens",
+                                                 "cache_read_input_tokens", "output_tokens"))
+            acc["total"] += n
+            acc["context"] = n
+            acc["last_id"] = msg.get("id")
+
+
+def read_tokens(path: Path, agent: str) -> dict | None:
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    acc = _token_files.get(str(path))
+    if acc is None or size < acc["offset"]:  # new file, or rewritten
+        acc = _token_files[str(path)] = {"offset": 0, "total": 0, "context": 0, "window": None, "last_id": None}
+    if size > acc["offset"]:
+        with open(path, "rb") as fh:
+            fh.seek(acc["offset"])
+            data = fh.read(size - acc["offset"])
+        end = data.rfind(b"\n") + 1  # leave a half-written last line for next time
+        for line in data[:end].splitlines():
+            if b"token" not in line:  # cheap skip: every record with usage mentions tokens
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                add_tokens(acc, agent, rec)
+        acc["offset"] += end
+    return {k: acc[k] for k in ("total", "context", "window")}
+
+
+def tokens_poll() -> dict[str, dict]:
+    out = {}
+    for s in list_sessions():
+        if s.get("agent") not in ("claude", "codex", "gemini"):
+            continue
+        path = token_log(s)
+        t = read_tokens(path, s["agent"]) if path else None
+        if t and t["total"]:
+            out[s["name"]] = t
+    return out
+
+
+async def tokens_watch() -> None:
+    global _tokens
+    while True:
+        try:
+            _tokens = await asyncio.to_thread(tokens_poll)
+        except Exception as e:  # keep counting; one bad pass shouldn't stop it for good
+            print("tokens_watch:", repr(e))
+        await asyncio.sleep(5)
 
 
 async def codex_watch() -> None:
