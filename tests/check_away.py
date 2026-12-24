@@ -96,6 +96,41 @@ with patch.object(server, "session_exists", return_value=True) as exists:
     assert len(server._events) == count and not server._unseen
 
 
+# ---- a stop with subagents still working alerts later: at the agent's next stop, or when they end without waking it
+def release(at):
+    asyncio.run(server.release_held(at))
+
+
+with patch.object(server, "find_pane", return_value=pane) as find, patch.object(server, "subs_running", return_value=True) as busy:
+    count, start = len(server._events), time.time()
+    notify(message="waiting for the subagent")
+    assert len(server._events) == count and server._status["s"]["state"] == "done" and "s" not in server._unseen
+    notify(kind="running")  # it woke up
+    busy.return_value = False
+    notify(message="all done")
+    release(start + 999)
+    assert [e["message"] for e in server._events[count:]] == ["all done"]
+
+    busy.return_value = True
+    notify(message="held")
+    release(start + 100)
+    busy.return_value = False
+    release(start + 110)  # just finished: it may still wake the agent
+    assert len(server._events) == count + 1
+    release(start + 100 + server.HOLD_GRACE)
+    release(start + 999)
+    assert [e["message"] for e in server._events[count + 1:]] == ["held"] and "s" in server._unseen
+
+    busy.return_value = True
+    notify(message="gone")
+    find.return_value = None
+    release(start + 999)
+    find.return_value, busy.side_effect = pane, OSError("unreadable")
+    assert not server._held and len(server._events) == count + 2
+    notify(message="cannot tell")
+    assert server._events[-1]["message"] == "cannot tell"
+
+
 # ---- the hook: what it sends, and the block it prints
 def hook(event, reply, entry="cli"):
     out = io.StringIO()

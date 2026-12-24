@@ -403,15 +403,19 @@ def api_update():
     return {"current": WINDOWS_VERSION, **(found if newer else {})}
 
 
+def subs_running(s: dict) -> bool:
+    return s.get("agent") in ("claude", "codex") and any(
+        sub["running"] for sub in subagents_for(transcript_for(s), s["agent"], s.get("profile", "")))
+
+
 def shown_status(s: dict) -> dict | None:
     """The state to show for a tmux session: what its agent last reported, corrected for a stop no hook reports."""
     st = _status.get(s["name"])
     if st and st["state"] == "running" and time.time() - max(st["ts"], s["activity"]) > 90:
         st = {**st, "state": "idle"}  # no output for 90s: interrupted with Esc (no Stop hook fires)
-    if s.get("agent") in ("claude", "codex") and (not st or st["state"] in ("done", "idle")):
+    if (not st or st["state"] in ("done", "idle")) and subs_running(s):
         # its own turn ended, but subagents it started are still working; "subs" tells the page the reply is there to read
-        if any(sub["running"] for sub in subagents_for(transcript_for(s), s["agent"], s.get("profile", ""))):
-            st = {"ts": 0, "message": "", **(st or {}), "state": "running", "subs": True}
+        st = {"ts": 0, "message": "", **(st or {}), "state": "running", "subs": True}
     return st
 
 
@@ -434,6 +438,7 @@ def api_sessions():
         del _status[gone]
         _turns.pop(gone, None)
         _unseen.pop(gone, None)
+        _held.pop(gone, None)
     result = {"sessions": sessions + [r.pane() for r in list(_remote.values())], "projectNames": _project_names}
     if WINDOWS:
         result.update(windowsLocal=True, home=str(HOME), linuxServer=linux_target(), linuxState=linux_state())
@@ -1179,7 +1184,7 @@ def api_rename(name: str, body: Rename):
 
 def rename_keys(old: str, new: str) -> None:
     """Move what the server keys by session name (the codex watcher re-reads on its own)."""
-    for keyed in (_status, _turns, _unseen):
+    for keyed in (_status, _turns, _unseen, _held):
         if old in keyed:
             keyed[new] = keyed.pop(old)
     if old in _transcripts:
@@ -3172,6 +3177,7 @@ def set_status(name: str, kind: str, message: str = "", event: bool = True) -> b
     _status[name] = {"state": state, "ts": int(time.time()),
                      "message": message[:300] if message or state != "running" else prev.get("message", "")}
     _unseen.pop(name, None)
+    _held.pop(name, None)
     if kind in ("running", "idle") or not event:
         return False
     _unseen[name] = push_event(name, kind, message)
@@ -3187,6 +3193,41 @@ def push_event(name: str, kind: str, message: str) -> dict:
     for q in list(_listeners):
         q.put_nowait(ev)
     return ev
+
+
+# A turn that ends while its subagents still work is no "done" yet: the alert waits. Usually they wake the agent, whose
+# next stop alerts; if they end or stall without waking it, release_held sends the alert.
+HOLD_GRACE = 30                   # time for a finished subagent to wake its agent
+_held: dict[str, dict] = {}       # session -> {"message", "ts": when a subagent was last seen running}
+
+
+async def report_stop(name: str, message: str) -> bool:
+    def busy() -> bool:
+        pane = find_pane(name)
+        return bool(pane) and subs_running(pane)
+    try:
+        hold = await asyncio.to_thread(busy)
+    except Exception as e:  # an alert too early beats a lost one
+        print("report_stop:", repr(e))
+        hold = False
+    sent = set_status(name, "stop", message, event=not hold)
+    if hold:
+        _held[name] = {"message": message, "ts": time.time()}
+    return sent
+
+
+async def release_held(now: float) -> None:
+    for name, held in list(_held.items()):
+        pane = await asyncio.to_thread(find_pane, name)
+        busy = bool(pane) and await asyncio.to_thread(subs_running, pane)
+        if _held.get(name) is not held:  # the agent went on meanwhile
+            continue
+        if not pane:
+            del _held[name]
+        elif busy:
+            held["ts"] = now
+        elif now - held["ts"] >= HOLD_GRACE:
+            set_status(name, "stop", held["message"])
 
 
 # An alert nobody reacted to is sent once more. The page reports a look at the session (/seen).
@@ -3206,6 +3247,7 @@ async def remind_watch() -> None:
     while True:
         await asyncio.sleep(20)
         try:
+            await release_held(time.time())
             remind(time.time())
         except Exception as e:  # one bad pass shouldn't stop reminders for good
             print("remind_watch:", repr(e))
@@ -3313,7 +3355,7 @@ async def api_notify(body: Notify, request: Request):
                 return {"ok": True, "continue": AWAY_GO.format(why=why)}
         if turn["why"]:
             message = f"Continued {len(turn['why'])}× while away ({' / '.join(turn['why'])}). {message}"
-    if not set_status(name, body.kind, message):
+    if not (await report_stop(name, message) if body.kind == "stop" else set_status(name, body.kind, message)):
         return {"ok": True}
     return {"ok": True, "listeners": len(_listeners)}
 
@@ -3469,7 +3511,10 @@ async def codex_watch() -> None:
         await asyncio.sleep(2)
         try:
             for name, kind, message, event in await asyncio.to_thread(codex_poll, seen):
-                set_status(name, kind, message, event)
+                if kind == "stop" and event:
+                    await report_stop(name, message)
+                else:
+                    set_status(name, kind, message, event)
         except Exception as e:  # keep watching; one bad pass shouldn't stop codex status for good
             print("codex_watch:", repr(e))
 
