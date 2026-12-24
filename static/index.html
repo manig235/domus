@@ -51,7 +51,7 @@
   </header>
   <main>
     <div class="update-note" role="status" hidden></div>
-    <div class="desk-usage" id="home-usage" hidden></div>
+    <button type="button" class="desk-usage" id="home-usage" aria-label="Open usage report" aria-haspopup="dialog" hidden></button>
     <div class="section-label t-label2" id="accounts-label" hidden>Claude accounts · cswap</div>
     <div class="list" id="accounts" hidden></div>
     <div class="section-label t-label2">Live sessions</div>
@@ -121,7 +121,7 @@
       <button class="icon-btn" id="desk-refresh" aria-label="Refresh sessions"></button>
     </header>
     <div class="update-note" role="status" hidden></div>
-    <div class="desk-usage" id="desk-usage" hidden></div>
+    <button type="button" class="desk-usage" id="desk-usage" aria-label="Open usage report" aria-haspopup="dialog" hidden></button>
     <div class="seg desk-presets" id="desk-presets" role="group" aria-label="Layout (Alt+L)">
       <button type="button" data-preset="1" aria-label="One pane">1</button>
       <button type="button" data-preset="2" aria-label="Two panes side by side">2</button>
@@ -130,6 +130,7 @@
     <div class="desk-list" id="desk-sessions"></div>
     <footer class="desk-foot">
       <button class="btn md solid primary block" id="desk-new"></button>
+      <button type="button" class="switch-row" id="desk-usage-report" aria-haspopup="dialog"><span>Usage</span></button>
       <button type="button" class="switch-row" id="desk-notify" role="switch" aria-checked="false"><span>Windows notifications</span><i aria-hidden="true"></i></button>
       <button type="button" class="switch-row" id="desk-linux" hidden><span>Linux server</span><b class="t-caption1" id="desk-linux-val">Off</b></button>
       <button type="button" class="switch-row" id="desk-share"><span>Windows share</span><b class="t-caption1" id="desk-share-val"></b></button>
@@ -294,6 +295,50 @@
     <button type="button" class="btn md outlined assistive" id="setup-dismiss">Done</button>
     <button type="button" class="btn md solid primary" id="setup-start">New shell session</button>
   </footer>
+</dialog>
+
+<dialog id="usage-dialog" lang="en" aria-labelledby="usage-title">
+  <header class="account-head">
+    <h2 class="t-heading2" id="usage-title" tabindex="-1" autofocus>Usage</h2>
+    <span id="usage-host" class="t-label2"></span>
+    <div class="seg" id="usage-window" role="group" aria-label="Time window">
+      <button type="button">5h</button>
+      <button type="button">24h</button>
+      <button type="button">7d</button>
+      <button type="button">30d</button>
+    </div>
+    <button type="button" class="icon-btn" id="usage-close" aria-label="Close usage"></button>
+  </header>
+  <div class="account-body" id="usage-body">
+    <p class="t-label1" id="usage-status" role="status"></p>
+    <div id="usage-content" hidden>
+      <section aria-labelledby="usage-tokens">
+        <div class="usage-heading">
+          <h3 class="t-title3" id="usage-tokens"></h3>
+          <div class="seg" id="usage-mode" role="group" aria-label="Group tokens">
+            <button type="button" aria-pressed="true">By agent</button>
+            <button type="button" aria-pressed="false">By kind</button>
+          </div>
+        </div>
+        <div class="usage-legend" id="usage-legend"></div>
+        <div class="usage-plot">
+          <p id="usage-empty" hidden>No tokens recorded in this window</p>
+          <div id="usage-bars" role="slider" tabindex="0" aria-label="Token usage by time" aria-valuemin="1"></div>
+          <div id="usage-detail" hidden></div>
+        </div>
+      </section>
+      <section aria-labelledby="usage-quota-title">
+        <div class="usage-heading">
+          <h3 class="t-headline2" id="usage-quota-title">Quota used</h3>
+          <div class="usage-legend"><span class="weekly">Weekly</span><span class="five">5-hour</span></div>
+        </div>
+        <div id="usage-quota-key" class="usage-legend"></div>
+        <div id="usage-quota"></div>
+      </section>
+      <div id="usage-cards"></div>
+      <p class="t-caption1">From the CLI logs on this computer (last 30 days). Codex prices from choco-bear/codex-usage; ChatGPT Edu has no published plan value, so no % of plan is estimated.</p>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="token-dialog" lang="en" aria-labelledby="token-title" aria-describedby="token-session">

@@ -3863,6 +3863,7 @@ async function loadUsage() {
   const rows = [...usageRows(u, lx ? "This PC" : ""), ...(lx ? usageRows(lx, "Linux server") : [])];
   for (const el of [$("#desk-usage"), $("#home-usage")]) {
     el.innerHTML = rows.join("");
+    el.setAttribute("aria-label", ["Open usage report", ...Array.from(el.querySelectorAll(".du"), row => row.title)].join(". "));
     el.hidden = !rows.length;
   }
 }
@@ -3876,11 +3877,265 @@ function usageRows(u, where = "") {
     const gauge = (label, v, reset) => `<span class="dg-gauge${v >= 80 ? " hot" : ""}"><b>${label}</b><i><u style="width:${Math.min(100, v || 0)}%"></u></i><span>${pct(v)}</span><span class="t-caption1">${reset}</span></span>`;
     // two lines per AI: the 5-hour window, then the week, each with its reset time
     const tip2 = where ? `${where} · ${tip}` : tip;
-    return `<div class="du" role="group" title="${esc(tip2)}" aria-label="${esc(tip2)}">${I[k]}<div class="du-lines">${gauge("5h", x.five, x.fiveReset ? hm(x.fiveReset) : "reset")}` +
-      `${gauge("W", x.week, x.weekReset ? dhm(x.weekReset) : "reset")}</div></div>`;
+    return `<span class="du" role="group" title="${esc(tip2)}" aria-label="${esc(tip2)}">${I[k]}<span class="du-lines">${gauge("5h", x.five, x.fiveReset ? hm(x.fiveReset) : "reset")}` +
+      `${gauge("W", x.week, x.weekReset ? dhm(x.weekReset) : "reset")}</span></span>`;
   });
-  return where && rows.length ? [`<div class="du-pc t-caption1">${esc(where)}</div>`, ...rows] : rows;
+  return where && rows.length ? [`<span class="du-pc t-caption1">${esc(where)}</span>`, ...rows] : rows;
 }
+
+/* ------------------------------------------------------------ usage history */
+const usageAgents = [["claude", "Claude"], ["codex", "Codex"], ["gemini", "agy"]];
+const usageKinds = {new:"new", cache_read:"read", cache_write:"write", output:"out"};
+const usageDialog = $("#usage-dialog");
+const usageBars = $("#usage-bars"), usageDetail = $("#usage-detail");
+const usageDay = new Intl.DateTimeFormat("en-US", {month:"short", day:"numeric"});
+const usageSum = (row, key) => usageAgents.reduce((sum, [agent]) => sum + (row[agent]?.[key] || 0), 0);
+const usageMoney = new Intl.NumberFormat("en-US", {style:"currency", currency:"USD", maximumFractionDigits:4});
+
+function usageCard([agent, name], report) {
+  const a = report.agents[agent], first = report.quota[agent][0];
+  const input = a.new + a.read + a.write;
+  const hit = input ? Math.round(1000 * a.read / input) / 10 + "%" : "—";
+  const points = n => n == null ? "—" : n + (n === 1 ? " pt" : " pts");
+  return `<section data-agent="${agent}">
+    <div class="usage-stats">
+      <h3 class="t-body1">${I[agent]}${name}<b>${tokenCount(a.tokens)} tokens</b></h3>
+      <dl><dt>Requests</dt><dd>${exactTokens.format(a.requests)}</dd>
+        <dt>Cache hit</dt><dd>${hit}</dd>
+        <dt>Weekly quota used</dt><dd>${points(a.weekUsed)}</dd>
+        <dt>5-hour quota used</dt><dd>${points(a.fiveUsed)}</dd></dl>
+      ${a.weekPerMillion == null ? "" : `<p>≈${a.weekPerMillion}% of weekly quota per 1M tokens</p>`}
+      <p>${first ? "Recording quota since " + tokenDate.format(first[0] * 1000) : "No quota readings yet"}</p>
+    </div>
+    ${agent === "codex" ? usageCost(report.codex) : ""}
+  </section>`;
+}
+
+function usageCost({usd, allowanceUsd, priorityTokens, ultrafastTokens, unpriced}) {
+  return `<div id="usage-cost"><div><h3 class="t-body1">${I.codex}Codex pricing</h3>
+    <span>API-equivalent <b>${usageMoney.format(usd)}</b></span>
+    <span>Allowance-weighted <b>${usageMoney.format(allowanceUsd)}</b></span></div>
+    ${priorityTokens ? `<p>${exactTokens.format(priorityTokens)} priority tokens count without a multiplier.</p>` : ""}
+    ${ultrafastTokens ? `<p>Ultrafast multipliers apply to ${exactTokens.format(ultrafastTokens)} tokens.</p>` : ""}
+    ${unpriced.length ? `<p>Costs exclude unpriced models (${esc(unpriced.join(", "))}).</p>` : ""}</div>`;
+}
+
+function usageBucketDetail(report, bucket) {
+  const end = Math.min(report.end, bucket.t + report.step);
+  const until = usageDay.format(end * 1000) === usageDay.format(bucket.t * 1000) ? hm(end) : tokenDate.format(end * 1000);
+  const rows = usageAgents.map(([agent, name]) => {
+    const a = bucket[agent];
+    return `<div data-agent="${agent}"><span>${name}</span> <b>${exactTokens.format(a?.tokens || 0)}</b>
+      <span>${exactTokens.format(a?.requests || 0)} ${a?.requests === 1 ? "request" : "requests"}</span></div>`;
+  });
+  return `<strong>${tokenDate.format(bucket.t * 1000)} – ${until}</strong>
+    <div>Total tokens <b>${exactTokens.format(usageSum(bucket, "tokens"))}</b></div>
+    ${rows.join(" ")} <div>Codex API-equivalent <b>${usageMoney.format(bucket.codex?.usd || 0)}</b></div>`;
+}
+
+// Both plots reserve a full slot for the current, partial bucket. Quota points
+// keep their actual timestamps inside each slot, including after a reset.
+function drawUsageCharts(report, byKind, width) {
+  const {buckets, agents, quota, start, step} = report;
+  const left = 46, right = width - 5;
+  const slot = (right - left) / buckets.length;
+  const x = t => left + (t - start) / step * slot;
+  const daily = step >= 21600;
+  const spacing = daily ? 60 : 54;
+  let ticks = "", lastX = -Infinity;
+  for (const {t} of buckets) {
+    // Label the first slot of each day, even when the viewer and server use different time zones.
+    if (daily && step < 86400 && new Date(t * 1000).getHours() >= step / 3600) continue;
+    if (x(t) - lastX < spacing || x(t) > right - 22) continue;
+    ticks += `<text x="${x(t)}" y="-5" text-anchor="middle">${daily ? usageDay.format(t * 1000) : hm(t)}</text>`;
+    lastX = x(t);
+  }
+  function chart(title, height, max, format, marks) {
+    const bottom = height + 10, y = n => bottom - height * n / max;
+    let grid = "";
+    for (let i = 0; i <= 4; i++) {
+      const value = max * i / 4;
+      grid += `<path class="usage-grid" d="M${left} ${y(value)}H${right}"/>
+        <text x="${left - 8}" y="${y(value) + 4}" text-anchor="end">${format(value)}</text>`;
+    }
+    return `<svg role="img" aria-label="${title}" width="100%" height="${bottom + 26}">
+      <title>${title}</title>${grid}<g transform="translate(0 ${bottom + 26})">${ticks}</g>${marks(y, bottom)}</svg>`;
+  }
+  const series = byKind ? tokenKinds : usageAgents;
+  const attr = byKind ? "data-kind" : "data-agent";
+  const value = (row, key) => byKind ? usageSum(row, usageKinds[key]) : row[key]?.tokens || 0;
+  $("#usage-legend").innerHTML = series.map(([key, label]) =>
+    `<span ${attr}="${key}">${label} <b>${tokenCount(value(agents, key))}</b></span>`).join("");
+  const peak = Math.max(0, ...buckets.map(b => usageSum(b, "tokens")));
+  usageBars.hidden = !peak;
+  $("#usage-empty").hidden = !!peak;
+  const unit = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, peak) / 4)));
+  const max = Math.ceil(peak / (unit * 4)) * unit * 4;
+  usageBars.innerHTML = !peak ? "" : chart(byKind ? "Tokens by kind" : "Tokens by agent", 148, max, compactTokens, (y, bottom) =>
+    buckets.map((b, index) => {
+      let sum = 0;
+      const stack = series.map(([key, label]) => {
+        const count = value(b, key);
+        if (!count) return "";
+        const base = y(sum);
+        sum += count;
+        return `<rect ${attr}="${key}" x="${slot * 0.12}" width="${slot * 0.76}" y="${y(sum)}" height="${base - y(sum)}">
+          <title>${label}: ${exactTokens.format(count)}</title></rect>`;
+      }).join("");
+      return `<g data-bucket="${index}" transform="translate(${x(b.t)} 0)">
+        ${stack}<rect class="usage-hit" width="${slot}" height="${bottom}"/></g>`;
+    }).join(""));
+
+  const active = [], descriptions = [];
+  function quotaLines(y) {
+    let lines = "";
+    for (const [agent, name] of usageAgents) {
+      const readings = quota[agent];
+      if (!readings.length) continue;
+      active.push(`<span data-agent="${agent}">${name}</span>`);
+      for (const [column, period] of [[2, "weekly"], [1, "5-hour"]]) {
+        const points = [];
+        let cx, cy, latest;
+        for (const reading of readings) {
+          if (reading[column] == null) continue;
+          latest = reading[column];
+          cx = x(reading[0]).toFixed(2);
+          cy = y(latest);
+          points.push(`${cx},${cy}`);
+        }
+        if (!points.length) continue;
+        const title = `${name} ${period} quota, latest ${latest}%`;
+        descriptions.push(title);
+        lines += `<g data-agent="${agent}"><title>${title}</title>
+          <polyline points="${points.join(" ")}" ${column === 1 ? 'stroke-dasharray="5 4"' : ""}/>
+          <circle cx="${cx}" cy="${cy}" r="3"/></g>`;
+      }
+    }
+    return lines;
+  }
+  const plot = chart("Subscription quota used over time", 100, 100, n => n + "%", quotaLines);
+  $("#usage-quota-key").innerHTML = active.join("");
+  $("#usage-quota").innerHTML = descriptions.length ? plot : "<p>No quota readings yet</p>";
+  $("#usage-quota svg")?.setAttribute("aria-label", descriptions.join(". "));
+}
+
+function openUsageReport() {
+  const body = $("#usage-body"), content = $("#usage-content"), status = $("#usage-status");
+  const windows = [...$("#usage-window").children], modes = [...$("#usage-mode").children];
+  const controller = new AbortController(), {signal} = controller;
+  const plot = $(".usage-plot");
+  let selected = windows.find(b => b.textContent === localStorage.usageWindow) || windows[1];
+  let report, request, timer, byKind = false, index = 0, lastWidth = 0;
+  const press = (buttons, active) => buttons.forEach(b => b.setAttribute("aria-pressed", b === active));
+  function hideDetail() {
+    usageDetail.hidden = true;
+    $(".selected", usageBars)?.classList.remove("selected");
+  }
+  function inspect(i, visible = true) {
+    hideDetail();
+    index = i;
+    usageDetail.innerHTML = usageBucketDetail(report, report.buckets[i]);
+    usageBars.setAttribute("aria-valuenow", i + 1);
+    usageBars.setAttribute("aria-valuetext", usageDetail.textContent.replace(/\s+/g, " "));
+    if (!visible) return;
+    const bar = $(`[data-bucket="${i}"]`, usageBars);
+    bar.classList.add("selected");
+    usageDetail.hidden = false;
+    usageDetail.classList.toggle("right", i < report.buckets.length / 2);
+  }
+  function draw() {
+    if (!report || !usageDialog.open) return;
+    lastWidth = plot.clientWidth;
+    drawUsageCharts(report, byKind, lastWidth);
+    if (usageBars.hidden) return hideDetail();
+    usageBars.setAttribute("aria-valuemax", report.buckets.length);
+    inspect(Math.min(index, report.buckets.length - 1), !usageDetail.hidden);
+  }
+  // Changing width changes the tick spacing. A height change after drawing does not.
+  const observer = new ResizeObserver(() => {
+    if (lastWidth !== plot.clientWidth) draw();
+  });
+  observer.observe(plot);
+  usageBars.addEventListener("keydown", e => {
+    const last = report.buckets.length - 1;
+    const next = {ArrowLeft:index-1, ArrowDown:index-1, ArrowRight:index+1, ArrowUp:index+1, Home:0, End:last}[e.key];
+    if (next == null) return;
+    e.preventDefault();
+    inspect(Math.max(0, Math.min(next, last)));
+  }, {signal});
+  usageBars.addEventListener("focus", () => { if (usageBars.matches(":focus-visible")) inspect(index); }, {signal});
+  usageBars.addEventListener("blur", hideDetail, {signal});
+  body.addEventListener("scroll", hideDetail, {signal});
+  function atPointer(e) {
+    const bar = e.target.closest("[data-bucket]");
+    if (bar) inspect(+bar.dataset.bucket);
+    else hideDetail();
+  }
+  usageBars.addEventListener("pointerover", e => { if (e.pointerType === "mouse") atPointer(e); }, {signal});
+  usageBars.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") hideDetail(); }, {signal});
+  usageBars.addEventListener("click", atPointer, {signal});
+  usageDialog.addEventListener("pointerdown", e => { if (!usageBars.contains(e.target)) hideDetail(); }, {signal});
+
+  async function refresh() {
+    clearTimeout(timer);
+    request?.abort();
+    const current = request = new AbortController();
+    const remote = windowsLocal && linuxServer;
+    if (!report) {
+      status.textContent = "Loading usage…";
+      content.hidden = true;
+      body.scrollTop = 0;
+    }
+    try {
+      const next = await api(pcApi(remote, "/api/usage/history") + "?window=" + selected.textContent, {signal:current.signal});
+      if (current.signal.aborted || !usageDialog.open) return;
+      if (!report) index = next.buckets.length - 1;
+      report = next;
+      $("#usage-host").textContent = remote ? "Linux server" : "";
+      status.textContent = report.indexing ? "Indexing CLI logs… Usage may be incomplete." : "";
+      $("#usage-tokens").innerHTML = tokenCount(usageSum(report.agents, "tokens")) + " tokens";
+      $("#usage-cards").innerHTML = usageAgents.map(agent => usageCard(agent, report)).join("");
+      content.hidden = false;
+      draw();
+    } catch (err) {
+      if (current.signal.aborted) return;
+      status.textContent = err.message;
+    }
+    timer = setTimeout(refresh, 60000);
+  }
+  press(modes, modes[0]);
+  press(windows, selected);
+  modes.forEach(button => button.addEventListener("click", () => {
+    press(modes, button);
+    byKind = button === modes[1];
+    draw();
+  }, {signal}));
+  windows.forEach(button => button.addEventListener("click", () => {
+    if (selected === button && report) return;
+    selected = button;
+    localStorage.usageWindow = selected.textContent;
+    press(windows, selected);
+    hideDetail();
+    report = null;
+    refresh();
+  }, {signal}));
+  usageDialog.addEventListener("close", () => {
+    clearTimeout(timer);
+    request.abort();
+    controller.abort();
+    observer.disconnect();
+    hideDetail();
+  }, {once:true});
+  content.hidden = true;
+  $("#usage-host").textContent = "";
+  usageDialog.showModal();
+  refresh();
+}
+
+setIcon("#usage-close", I.close);
+$("#usage-close").onclick = () => usageDialog.close();
+$("#desk-usage-report").insertAdjacentHTML("beforeend", I.chevronR);
+for (const link of document.querySelectorAll(".desk-usage, #desk-usage-report")) link.onclick = openUsageReport;
 
 // a Linux server folder as the page keys it; its Windows-PC group is this PC's own
 const linuxFolder = (f) => ({ ...f, cwd: LX + f.cwd, pc: "linux", items: f.items.map((e) => ({ ...e, pc: "linux" })) });
