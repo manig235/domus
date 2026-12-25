@@ -556,6 +556,10 @@ dialog::backdrop { background: var(--dimmer); }
 #token-body p { margin: 0; overflow-wrap: anywhere; }
 #token-body section, #token-body .token-note { margin-top: 20px; }
 #token-body h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+#token-body .usage-heading h3 { margin: 0; }
+#token-usage .usage-plot { margin-top: 8px; }
+#token-body #token-quota:not(:empty) { margin-top: 8px; }
+#token-quota span { display: inline-block; }
 .token-stats { display: flex; padding: 16px 0; border-radius: 14px; background: var(--surface-secondary); }
 .token-stats > div { flex: 1; text-align: center; color: var(--fg-secondary); }
 .token-stats > div + div { border-left: 1px solid var(--line-primary); }
@@ -599,7 +603,7 @@ dialog::backdrop { background: var(--dimmer); }
 #usage-dialog .account-head { flex: none; gap: 12px; padding-block: 12px; border-bottom: 1px solid var(--line-secondary); }
 #usage-host { color: var(--fg-secondary); }
 #usage-window { margin-left: auto; }
-#usage-window button { min-width: 48px; }
+.seg.usage-window button { min-width: 48px; }
 #usage-body { padding-top: 16px; }
 #usage-body :where(h3, p) { margin: 0; }
 #usage-body p { color: var(--fg-secondary); overflow-wrap: anywhere; }
@@ -615,32 +619,32 @@ dialog::backdrop { background: var(--dimmer); }
 #usage-dialog [data-agent="gemini"] { --kind: #19ae96; }
 .usage-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; font-size: 13px; color: var(--fg-secondary); }
 .usage-legend:not(:empty) { margin-block: 6px; }
-.usage-legend > span, #usage-detail [data-agent] > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
-.usage-legend > span::before, #usage-detail [data-agent] > span:first-child::before {
+.usage-legend > span, .usage-detail :is([data-agent], [data-kind]) > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.usage-legend > span::before, .usage-detail :is([data-agent], [data-kind]) > span:first-child::before {
   content: ""; width: 9px; height: 9px; border-radius: 3px; background: var(--kind);
 }
 .usage-legend .weekly::before, .usage-legend .five::before { border-top: 2px solid currentColor; width: 18px; height: 0; border-radius: 0; }
 .usage-legend .five::before { border-top-style: dashed; }
 .usage-legend b { color: var(--fg-primary); font-weight: 600; }
 .usage-plot { position: relative; }
-#usage-bars { cursor: crosshair; }
-#usage-bars svg, #usage-quota svg { display: block; fill: var(--fg-secondary); font-size: 12px; }
+.usage-bars { cursor: crosshair; }
+.usage-bars svg, #usage-quota svg { display: block; fill: var(--fg-secondary); font-size: 12px; }
 .usage-grid { stroke: var(--line-secondary); }
-#usage-bars [data-agent], #usage-bars [data-kind], #usage-quota circle { fill: var(--kind); }
+.usage-bars [data-agent], .usage-bars [data-kind], #usage-quota circle { fill: var(--kind); }
 .usage-hit { fill: transparent; }
 .selected .usage-hit { fill: var(--surface-secondary); stroke: var(--fg-secondary); stroke-width: 1px; }
 #usage-quota polyline { fill: none; stroke: var(--kind); stroke-width: 2.2px; stroke-linejoin: round; }
-#usage-empty, #usage-quota p { color: var(--fg-secondary); padding: 24px; text-align: center; border-radius: 12px; background: var(--surface-tertiary); }
-#usage-detail {
+.usage-empty, #usage-quota p { color: var(--fg-secondary); padding: 24px; text-align: center; border-radius: 12px; background: var(--surface-tertiary); }
+.usage-detail {
   position: absolute; z-index: 1; top: 0; left: 0; width: min(300px, 100%); pointer-events: none;
   background: var(--surface-elevated); border: 1px solid var(--line-primary); box-shadow: var(--shadow-large);
   padding: 12px 16px; border-radius: 14px; font-size: 13px; line-height: 20px;
 }
-#usage-detail.right { left: auto; right: 0; }
-#usage-detail div { display: flex; align-items: center; justify-content: space-between; color: var(--fg-secondary); }
-#usage-detail div:last-child { border-top: 1px solid var(--line-secondary); margin-top: 4px; padding-top: 4px; }
-#usage-detail b { margin-left: auto; font-weight: 600; color: var(--fg-primary); }
-#usage-detail div > span:last-child { min-width: 96px; text-align: right; }
+.usage-detail.right { left: auto; right: 0; }
+.usage-detail div { display: flex; align-items: center; justify-content: space-between; color: var(--fg-secondary); }
+.usage-detail div:last-child { border-top: 1px solid var(--line-secondary); margin-top: 4px; padding-top: 4px; }
+.usage-detail b { margin-left: auto; font-weight: 600; color: var(--fg-primary); }
+.usage-detail div > span:last-child { min-width: 96px; text-align: right; }
 #usage-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 #usage-cards section { display: contents; }
 .usage-stats, #usage-cost { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line-primary); }
@@ -663,15 +667,16 @@ dialog::backdrop { background: var(--dimmer); }
   #usage-dialog .account-head { padding: 10px 8px 10px 16px; gap: 6px; flex-wrap: wrap; }
   #usage-host { order: 1; width: 100%; }
   #usage-host:empty { display: none; }
-  #usage-window button { min-width: 42px; padding-inline: 8px; }
-  #usage-dialog .seg button { height: 34px; }
+  .seg.usage-window button { min-width: 42px; padding-inline: 8px; }
+  #usage-dialog .seg button, #token-window button { height: 34px; }
   #usage-body { padding: 14px 16px 20px; }
   #usage-tokens { font-size: 15px; }
   #usage-tokens > span { font-size: 22px; }
   .usage-legend { gap: 4px 12px; font-size: 12px; }
   #usage-legend:has([data-kind]) { display: grid; grid-template-columns: 1fr 1fr; }
   #usage-cards { grid-template-columns: 1fr; }
-  #usage-detail, #usage-detail.right { top: 100%; margin-inline: auto; left: 0; right: 0; line-height: 23px; }
+  .usage-detail, .usage-detail.right { top: 100%; margin-inline: auto; left: 0; right: 0; line-height: 23px; }
+  #token-detail { position: static; width: 100%; margin-top: 8px; box-shadow: none; }
   #usage-cards section { display: block; border-radius: 14px; border: 1px solid var(--line-primary); }
   .usage-stats, #usage-cost { border: 0; }
   #usage-cost { border-top: 1px solid var(--line-secondary); border-radius: 0 0 14px 14px; }

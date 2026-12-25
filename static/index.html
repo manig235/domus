@@ -311,7 +311,7 @@
   <header class="account-head">
     <h2 class="t-heading2" id="usage-title" tabindex="-1" autofocus>Usage</h2>
     <span id="usage-host" class="t-label2"></span>
-    <div class="seg" id="usage-window" role="group" aria-label="Time window">
+    <div class="seg usage-window" id="usage-window" role="group" aria-label="Time window">
       <button type="button" data-window="5h">5h</button>
       <button type="button" data-window="24h">24h</button>
       <button type="button" data-window="7d">7d</button>
@@ -332,9 +332,9 @@
         </div>
         <div class="usage-legend" id="usage-legend"></div>
         <div class="usage-plot">
-          <p id="usage-empty" hidden>No tokens recorded in this window</p>
-          <div id="usage-bars" role="slider" tabindex="0" aria-label="Token usage by time" aria-valuemin="1"></div>
-          <div id="usage-detail" hidden></div>
+          <p class="usage-empty" id="usage-empty" hidden>No tokens recorded in this window</p>
+          <div class="usage-bars" id="usage-bars" role="slider" tabindex="0" aria-label="Token usage by time" aria-valuemin="1"></div>
+          <div class="usage-detail" id="usage-detail" hidden></div>
         </div>
       </section>
       <section aria-labelledby="usage-quota-title">
@@ -368,6 +368,23 @@
         <div><span class="t-label2">Cache hit</span><strong class="t-title3" id="token-hit"></strong></div>
         <div><span class="t-label2">Requests</span><strong class="t-title3" id="token-requests"></strong></div>
       </div>
+      <section id="token-usage" aria-labelledby="token-usage-title">
+        <div class="usage-heading">
+          <h3 class="t-headline2" id="token-usage-title">Over time</h3>
+          <div class="seg usage-window" id="token-window" role="group" aria-label="Time window">
+            <button type="button" data-window="5h">5h</button>
+            <button type="button" data-window="24h">24h</button>
+            <button type="button" data-window="7d">7d</button>
+            <button type="button" data-window="30d">30d</button>
+          </div>
+        </div>
+        <div class="usage-plot">
+          <p class="usage-empty" role="status"></p>
+          <div class="usage-bars" id="token-bars" role="slider" tabindex="0" aria-label="Token usage by time" aria-valuemin="1" hidden></div>
+          <div class="usage-detail" id="token-detail" hidden></div>
+        </div>
+        <p class="t-caption1" id="token-quota"></p>
+      </section>
       <section id="token-breakdown" aria-labelledby="breakdown-title">
         <h3 class="t-headline2" id="breakdown-title">Breakdown</h3>
         <div class="token-bar" aria-hidden="true"></div>
