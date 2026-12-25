@@ -1086,6 +1086,7 @@ async function createSession() {
     const name = pre + created;
     closeSheet();
     await loadSessions();
+    useFolder(name);
     if (project) {
       const cwd = sessionInfo(name)?.path;
       if (cwd) {
@@ -1195,6 +1196,7 @@ class Sess {
     // Tapping the terminal must not pop the soft keyboard; hardware keyboards still work.
     if (coarse && term.textarea) term.textarea.setAttribute("inputmode", "none");
     term.onData((d) => { this.exitScroll(); this.send({ t: "i", d }); });
+    term.onKey(() => useFolder(this.name)); // not onData: xterm's own replies to the app arrive there too
     // tmux sizes the window to the latest client: only report sizes of a terminal you can see
     term.onResize(({ cols, rows }) => {
       if (!this.visible()) return;
@@ -1223,6 +1225,7 @@ class Sess {
   sendInput(d) {
     this.exitScroll();
     this.send({ t: "i", d });
+    useFolder(this.name);
     this.hooks.input?.();
     if (this.mode === "chat") setTimeout(() => this.loadChat(), 600);
   }
@@ -3665,6 +3668,7 @@ async function continuePast(sess, btn, open) {
   try {
     await api(pcApi(past.pc, "/api/sessions"), { method: "POST", body: JSON.stringify({ name, dir: past.cwd, account: "auto", resume: past.id, profile: past.profile || "" }) });
     await loadSessions();
+    useFolder((past.pc ? LX : "") + name);
     if (sess.past === past) open((past.pc ? LX : "") + name);
     loadHistory();
   } catch (err) {
@@ -4182,12 +4186,28 @@ async function morePast(cwd) {
   } catch (err) { toast(err.message, "negative"); }
 }
 
+// folders used on this device ("myFolders"): it created a session there or sent input to one; opening alone doesn't count
+const groupKey = (s) => (s.pc ? LX + s.path : s.host ? WIN_GROUP : s.path);
+const myFolders = () => new Set(loadJSON("myFolders", []));
+const onlyMine = () => localStorage.getItem("myFoldersOnly") === "1";
+function setMyFolder(cwd, on) {
+  const mine = myFolders();
+  if (mine.has(cwd) === on) return;
+  on ? mine.add(cwd) : mine.delete(cwd);
+  localStorage.setItem("myFolders", JSON.stringify([...mine]));
+  renderDesk();
+}
+function useFolder(name) {
+  const s = sessionInfo(name);
+  if (s) setMyFolder(groupKey(s), true);
+}
+
 // one group per folder (live sessions + past conversations): folders never dragged come first, most
 // recently active first, then the order saved by dragging folder headers ("deskOrder")
 function deskGroups() {
   const groups = new Map();
   const get = (cwd) => groups.get(cwd) || groups.set(cwd, { cwd, t: 0, live: [], past: null }).get(cwd);
-  for (const s of state.sessions) { const g = get(s.pc ? LX + s.path : s.host ? WIN_GROUP : s.path); g.live.push(s); g.t = Math.max(g.t, s.activity); }
+  for (const s of state.sessions) { const g = get(groupKey(s)); g.live.push(s); g.t = Math.max(g.t, s.activity); }
   for (const f of desk.history) { const g = get(f.cwd); g.past = f; g.t = Math.max(g.t, f.mtime); }
   const order = loadJSON("deskOrder", []);
   const rank = (g) => { const i = order.indexOf(g.cwd); return i < 0 ? -1 : i; };
@@ -4242,6 +4262,8 @@ function folderDetails(cwd) {
   }}];
   if (explorerAvailable(cwd)) items.push({icon:I.open, label:t("Open in File Explorer"), onClick:() => openProjectFolder(cwd)});
   items.push({icon:I.edit, label:t("Name project"), onClick:() => editProjectName(cwd)});
+  const mine = myFolders().has(cwd);
+  items.push({icon:mine ? I.close : I.check, label:mine ? t("Remove from this device's folders") : t("Add to this device's folders"), onClick:() => setMyFolder(cwd, !mine)});
   menu({
     title: state.projectNames?.[cwd] || t("Folder details"),
     desc: (live === 1 ? t("1 live session") : t("{n} live sessions", { n: live })) + " · " +
@@ -4319,13 +4341,16 @@ function groupsHTML(shown, pastShown, phone) {
         (g.past ? `<button type="button" class="dg-toggle" data-toggle="${esc(g.cwd)}" aria-expanded="${open}">${I.chevronR}<span>${t("Past conversations ({n})", { n: g.past.total })}</span></button>${open ? pastRows(g.past) : ""}` : "")}
     </div>`;
   };
-  const groups = deskGroups();
+  const all = deskGroups(), only = onlyMine(), mine = myFolders();
+  const groups = only ? all.filter((g) => mine.has(g.cwd) || g.live.some((s) => shown.has(s.name))) : all;
+  const filter = all.length ? `<button type="button" class="dg-more dg-mine" data-mine>${only ? t("Show all folders ({n} hidden)", { n: all.length - groups.length }) : t("Show only this device's folders")}</button>` : "";
   const renderFolders = (list) => {
     const labels = folderLabels(list);
     return list.map((g) => groupHTML(g, labels.get(g.cwd))).join("");
   };
-  const empty = `<div class="empty"><div class="t-headline2">${t("No sessions yet")}</div><div class="t-body2">${t("Start one with “New session”.")}</div></div>`;
-  if (!linuxServer) return renderFolders(groups) || empty;
+  const empty = only && all.length ? `<div class="empty"><div class="t-headline2">${t("No folders used on this device yet")}</div><div class="t-body2">${t("Folders show up here once you send a message or start a session in them.")}</div></div>`
+    : `<div class="empty"><div class="t-headline2">${t("No sessions yet")}</div><div class="t-body2">${t("Start one with “New session”.")}</div></div>`;
+  if (!linuxServer) return (renderFolders(groups) || empty) + filter;
   // a Linux server is set: each PC is a collapsible section, its folders inside ("deskPcs" keeps the state)
   const pcs = loadJSON("deskPcs", {});
   return [["local", t("This PC"), groups.filter((g) => !onLinux(g.cwd))], ["linux", t("Linux server"), groups.filter((g) => onLinux(g.cwd))]].map(([pc, name, list]) => {
@@ -4334,8 +4359,8 @@ function groupsHTML(shown, pastShown, phone) {
     return `<section class="pc" data-pc="${pc}"><div class="pc-head">
       <button type="button" class="pc-fold" data-pc-fold="${pc}" aria-expanded="${fold}" title="${pc === "linux" ? esc(linuxServer) : "Windows"}">${I.chevronR}<span>${name}</span>${!fold && live ? `<span class="dg-count">${live}</span>` : ""}</button>
       ${pc === "linux" ? `<button type="button" class="icon-btn" data-new="${LX}~" title="${t("New session on the Linux server")}" aria-label="${t("New session on the Linux server")}">${I.plus}</button>` : ""}</div>
-      ${fold ? off + (renderFolders(list) || `<div class="pc-off t-caption1">${pc === "linux" && state.linuxOffline ? "" : t("No sessions yet")}</div>`) : off}</section>`;
-  }).join("");
+      ${fold ? off + (renderFolders(list) || `<div class="pc-off t-caption1">${pc === "linux" && state.linuxOffline ? "" : only ? t("No folders used on this device yet") : t("No sessions yet")}</div>`) : off}</section>`;
+  }).join("") + filter;
 }
 
 // Within one PC, grow only the labels that still collide. Project names stay fixed.
@@ -4526,9 +4551,12 @@ $("#desk-notify").addEventListener("click", async () => {
 
 /* sidebar (desktop) and the phone home list */
 function onListClick(e) {
-  const b = e.target.closest("[data-explorer], [data-details], [data-project-name], [data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past], [data-pc-fold]");
+  const b = e.target.closest("[data-explorer], [data-details], [data-project-name], [data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past], [data-pc-fold], [data-mine]");
   if (b) {
-    if (b.dataset.pcFold) {
+    if (b.hasAttribute("data-mine")) {
+      localStorage.setItem("myFoldersOnly", onlyMine() ? "0" : "1");
+      renderDesk();
+    } else if (b.dataset.pcFold) {
       const pcs = loadJSON("deskPcs", {});
       pcs[b.dataset.pcFold] = !(pcs[b.dataset.pcFold] ?? true);
       localStorage.setItem("deskPcs", JSON.stringify(pcs));
