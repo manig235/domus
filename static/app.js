@@ -4263,7 +4263,7 @@ function folderDetails(cwd) {
   if (explorerAvailable(cwd)) items.push({icon:I.open, label:t("Open in File Explorer"), onClick:() => openProjectFolder(cwd)});
   items.push({icon:I.edit, label:t("Name project"), onClick:() => editProjectName(cwd)});
   const mine = myFolders().has(cwd);
-  items.push({icon:mine ? I.close : I.check, label:mine ? t("Remove from this device's folders") : t("Add to this device's folders"), onClick:() => setMyFolder(cwd, !mine)});
+  items.push({icon:mine ? I.close : I.plus, label:mine ? t("Remove from this device's folders") : t("Add to this device's folders"), onClick:() => setMyFolder(cwd, !mine)});
   menu({
     title: state.projectNames?.[cwd] || t("Folder details"),
     desc: (live === 1 ? t("1 live session") : t("{n} live sessions", { n: live })) + " · " +
