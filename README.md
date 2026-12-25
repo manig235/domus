@@ -163,6 +163,9 @@ from agy's `cache/last_conversations.json`; past ones from `conversation_summari
 | Images | 📎, paste into the composer, or share from Gallery → "Domus" (installed app only) |
 | Copy text | ⋯ → Screen text |
 
+**Language.** The interface is in English or Korean and follows your device. Change it with **Language · 언어**
+in the desktop sidebar, in Setup or in a session's ⋯ menu.
+
 **Project names.** Set the optional project name when creating a new workspace or use the pencil
 beside a folder in the sidebar. Press Enter to save. Clearing a project name restores the path.
 Names are shared across devices connected to the same Domus server. Sessions and files keep their names.

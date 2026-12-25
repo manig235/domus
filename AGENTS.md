@@ -39,6 +39,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 ## Design and product decisions
 
 - **UI:** follow Wanted Montage (montage.wanted.co.kr/docs/components; token values are in github wanteddev/montage-web, packages/theme). The user named it as the design baseline.
+- **Korean UI** (user request 2026-12-25): `static/i18n.js` maps each English source string to Korean, and the default follows the device language. New UI strings go through `t()` and need a Korean entry there; `tests/check_i18n.cjs` fails without one. Translate whole sentences with `{name}` placeholders. Never translate user data, text sent to agents or stored values, and don't name a local `t` in a function that shows text.
 - **Composer:** use the normal composer for replies, and show steering choices only when a message is waiting. Why: the user wants to write without having to work out the agent's current input mode.
 - **Project links:** offer VS Code and SumatraPDF for them. Why: the user wants to work on the original file without downloading a second copy.
 - **Files view** (`#/f`): it lists `DOMUS_SHARED` (default `~/shared`; `~/00_Inbox` on this server, set in a systemd drop-in) and polls it every 2 s, and the phone can upload into it. Why: browsing Samba with Samsung My Files refreshed too slowly. Use this view to move files to the phone.

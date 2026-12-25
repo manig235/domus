@@ -1,7 +1,7 @@
 global-exclude *
 include docs/desktop.png docs/phone.png docs/setup.png
 include LICENSE MANIFEST.in PYPI.md README.md SECURITY.md _build.py launcher.py notify_hook.py pyproject.toml server.py uv.lock
-include static/app.css static/app.js static/icon-192.png static/icon-512.png static/icon-maskable-512.png
+include static/app.css static/app.js static/i18n.js static/icon-192.png static/icon-512.png static/icon-maskable-512.png
 include static/icon.svg static/index.html static/manifest.webmanifest static/sw.js
 include static/vendor/addon-fit.js static/vendor/xterm.css static/vendor/xterm.js
 include static/vendor/fonts/d2coding-bold.woff2 static/vendor/fonts/d2coding.woff2

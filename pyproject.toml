@@ -41,6 +41,7 @@ cmdclass = {build_py = "_build.BuildPython"}
 domus = [
     "static/app.css",
     "static/app.js",
+    "static/i18n.js",
     "static/icon-192.png",
     "static/icon-512.png",
     "static/icon-maskable-512.png",

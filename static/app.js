@@ -24,6 +24,7 @@ const I = {
   fontUp: svg('<path d="M3.5 18l4-11 4 11M5 14h5"/><path d="M15 12.5h6M18 9.5v6"/>'),
   trash: svg('<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l.8 11.2A2 2 0 0 0 9.3 20h5.4a2 2 0 0 0 2-1.8L17.5 7M9 7V4.5h6V7"/>'),
   open: svg('<path d="M14 4.5h5.5V10M19.5 4.5L11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>'),
+  globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5.5 5 12.5 0 18M12 3c-5 5.5-5 12.5 0 18"/>'),
   text: svg('<path d="M4.5 6h15M4.5 10h15M4.5 14h10M4.5 18h7"/>'),
   chart: svg('<path d="M5 20v-7M12 20V4M19 20V9" stroke-width="3"/>'),
   check: svg('<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M8 12.3l2.7 2.7L16 9.7" stroke="#1b1c1e" stroke-width="2"/>'),
@@ -46,7 +47,7 @@ const I = {
   gemini: svg('<path d="M12 2.5C12.6 7.6 16.4 11.4 21.5 12 16.4 12.6 12.6 16.4 12 21.5 11.4 16.4 7.6 12.6 2.5 12 7.6 11.4 11.4 7.6 12 2.5z" fill="currentColor" stroke="none"/>'),
   shell: svg('<path d="M4.5 7l5 5-5 5M12 17.5h7.5"/>', 'stroke-width="2.2"'),
 };
-const AGENT_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", shell: "Shell" };
+const AGENT_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", shell: t("Shell") };
 const agentIcon = (a) => AGENT_NAMES[a] ? `<span class="agent-ic" role="img" aria-label="${AGENT_NAMES[a]}" title="${AGENT_NAMES[a]}">${I[a]}</span>` : "";
 const WIN_GROUP = "Windows PC"; // the Windows PC's `wm` sessions and past conversations, whatever their folder
 const winBadge = (x) => (x?.host ? '<span class="badge neutral">Windows</span>' : "");
@@ -55,7 +56,7 @@ const profileName = (x) => x?.profile
   : x?.profileLabel || "";
 const profileBadge = (x) => {
   const label = profileName(x);
-  return label ? `<span class="badge neutral profile-badge" title="Account: ${esc(label)}">${esc(label)}</span>` : "";
+  return label ? `<span class="badge neutral profile-badge" title="${t("Account: {label}", { label: esc(label) })}">${esc(label)}</span>` : "";
 };
 const conversationKey = (x) => JSON.stringify([x.agent, x.id, x.profile || "", x.host || "", ...(x.pc ? [x.pc] : [])]);
 // native Windows app: the Linux Domus's sessions and folders carry this prefix in the page; /api/linux proxies to it
@@ -69,10 +70,11 @@ const conversationScope = (x) => new URLSearchParams({ profile: x.profile || "",
 const MODELS = { claude: ["opus", "sonnet", "haiku"], codex: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"], gemini: ["gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen"] };
 // "" = no flag. Claude and agy: --effort X; Codex: -c model_reasoning_effort=X. Keep in step with EFFORTS in server.py.
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const OPT_NAMES = { model: t("model"), effort: t("effort") };
 // a running pane's select: Claude's model has a real "Default"; otherwise "" is only a placeholder for "not recorded"
 const paneOptions = (agent, kind) => ["", ...(kind === "model" ? MODELS[agent] : EFFORTS)].map((v) => {
   const dflt = kind === "model" && agent === "claude";
-  return `<option value="${esc(v)}"${v || dflt ? "" : " disabled"}>${v ? esc(v) : dflt ? "Default" : kind}</option>`;
+  return `<option value="${esc(v)}"${v || dflt ? "" : " disabled"}>${v ? esc(v) : dflt ? t("Default") : OPT_NAMES[kind]}</option>`;
 }).join("");
 const subModel = (b) => [b.model, b.effort].filter(Boolean).join(" · ");
 
@@ -94,7 +96,7 @@ setIcon("#btn-term-more", I.more);
 setIcon("#token-close", I.close);
 setIcon("#btn-attach", I.clip);
 setIcon("#btn-send", I.send);
-$("#btn-new").innerHTML = I.plus + "<span>New session</span>";
+$("#btn-new").innerHTML = I.plus + `<span>${t("New session")}</span>`;
 
 const state = {
   sessions: [],
@@ -116,7 +118,7 @@ async function api(path, opts = {}) {
   try { data = await res.json(); } catch { /* empty body */ }
   if (!res.ok) {
     const detail = data?.detail;
-    const message = Array.isArray(detail) ? detail.map((issue) => issue.msg).filter(Boolean).join(" ") : detail;
+    const message = Array.isArray(detail) ? detail.map((issue) => issue.msg).filter(Boolean).map(tError).join(" ") : tError(detail);
     const err = new Error(message || `${res.status} ${res.statusText}`);
     err.status = res.status;
     throw err;
@@ -124,12 +126,12 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function ago(t) {
-  const s = Date.now() / 1000 - t;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
+function ago(ts) {
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return t("just now");
+  if (s < 3600) return t("{n}m ago", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("{n}h ago", { n: Math.floor(s / 3600) });
+  return t("{n}d ago", { n: Math.floor(s / 86400) });
 }
 
 function buzz() { if (navigator.vibrate) navigator.vibrate(8); }
@@ -241,10 +243,10 @@ function showWindowsTools() {
   for (const item of [$("#desk-fb"), $("#desk-share"), $(".setup-coach"), $("#setup-ssh-title").parentElement]) {
     item.style.display = "none";
   }
-  $("#setup-intro").textContent = "Choose a folder on this PC and start PowerShell or an installed agent. Keep the Domus window open while you work.";
-  $("#setup-agents-title").nextElementSibling.textContent = "Install and sign in to Claude Code, Codex or Antigravity (agy) on this PC. Restart Domus after installing a CLI.";
-  setupStart.textContent = "New PowerShell session";
-  AGENT_HINT.shell = "Run PowerShell in this folder.";
+  $("#setup-intro").textContent = t("Choose a folder on this PC and start PowerShell or an installed agent. Keep the Domus window open while you work.");
+  $("#setup-agents-title").nextElementSibling.textContent = t("Install and sign in to Claude Code, Codex or Antigravity (agy) on this PC. Restart Domus after installing a CLI.");
+  setupStart.textContent = t("New PowerShell session");
+  AGENT_HINT.shell = t("Run PowerShell in this folder.");
   renderLinuxServer();
   checkUpdate();
   setInterval(checkUpdate, 6 * 3600e3);
@@ -258,9 +260,9 @@ async function checkUpdate() {
   for (const el of document.querySelectorAll(".update-note")) {
     el.hidden = !show;
     if (!show) continue;
-    el.innerHTML = `<span class="t-label1">Domus v${esc(u.latest)} is available</span><span class="update-acts">` +
-      `<a class="btn sm solid primary" href="${esc(u.url)}" target="_blank" rel="noopener">Download</a>` +
-      `<button type="button" class="btn sm outlined assistive">Later</button></span>`;
+    el.innerHTML = `<span class="t-label1">${t("Domus v{version} is available", { version: esc(u.latest) })}</span><span class="update-acts">` +
+      `<a class="btn sm solid primary" href="${esc(u.url)}" target="_blank" rel="noopener">${t("Download")}</a>` +
+      `<button type="button" class="btn sm outlined assistive">${t("Later")}</button></span>`;
     el.querySelector("button").onclick = () => {
       localStorage.setItem("updateSkip", u.latest);
       for (const n of document.querySelectorAll(".update-note")) n.hidden = true;
@@ -309,7 +311,8 @@ async function loadRewriteProviders(signal) {
     if (signal.aborted) return;
     for (const option of options) {
       option.disabled = !providers?.[option.value];
-      option.textContent = option.textContent.replace(/ · unavailable$/, "") + (option.disabled ? " · unavailable" : "");
+      const off = t(" · unavailable");
+      option.textContent = option.textContent.replace(off, "") + (option.disabled ? off : "");
     }
   } catch { /* Keep Off available even when the host cannot be reached. */ }
 }
@@ -322,27 +325,27 @@ async function openSetup() {
   const { signal } = setupCheck;
   setupDialog.showModal();
   loadRewriteProviders(signal);
-  setupStatus.textContent = "Checking for tools…";
+  setupStatus.textContent = t("Checking for tools…");
   setupTools.replaceChildren();
   setupStart.disabled = true;
   try {
     const { tools, windowsLocal: local } = await api("/api/setup", { signal });
     if (local) showWindowsTools();
-    if (!SETUP_TOOLS.every((name) => typeof tools?.[name] === "boolean")) throw new Error("Tool status unavailable");
+    if (!SETUP_TOOLS.every((name) => typeof tools?.[name] === "boolean")) throw new Error(t("Tool status unavailable"));
     if (signal.aborted) return;
     const names = windowsLocal ? ["PowerShell", "claude", "codex", "agy"] : SETUP_TOOLS;
     setupTools.innerHTML = names.map((name) => {
       const found = name === "PowerShell" || tools[name];
       const required = name === "tmux";
-      const status = found ? "Detected" : required ? "Required" : "Not detected";
+      const status = found ? t("Detected") : required ? t("Required") : t("Not detected");
       const style = found ? "positive" : required ? "cautionary" : "neutral";
       return `<li><code>${name}</code><span class="badge ${style}">${status}</span></li>`;
     }).join("");
-    setupStatus.textContent = windowsLocal ? "Local Windows sessions use ConPTY." : tools.tmux ? "tmux is available for shell sessions." : "Install tmux on the session host, then reopen Setup to check again.";
+    setupStatus.textContent = windowsLocal ? t("Local Windows sessions use ConPTY.") : tools.tmux ? t("tmux is available for shell sessions.") : t("Install tmux on the session host, then reopen Setup to check again.");
     setupStart.disabled = !windowsLocal && !tools.tmux;
   } catch {
     if (signal.aborted) return;
-    setupStatus.textContent = "Tool status is unavailable. Reopen Setup to check again.";
+    setupStatus.textContent = t("Tool status is unavailable. Reopen Setup to check again.");
     setupStart.disabled = false;
   }
 }
@@ -409,16 +412,16 @@ async function loadSessions() {
     }
   } catch (err) {
     state.homeHTML = "";
-    $("#sessions").innerHTML = `<div class="empty"><div class="t-headline2">Can't reach the server</div><div class="t-body2"></div></div>`;
+    $("#sessions").innerHTML = `<div class="empty"><div class="t-headline2">${t("Can't reach the server")}</div><div class="t-body2"></div></div>`;
     $("#sessions .t-body2").textContent = err.message;
   }
 }
 
 const STATUS = {
-  running: '<span class="badge running"><i></i>Running</span>',
-  done: '<span class="badge positive">Done</span>',
-  waiting: '<span class="badge cautionary">Needs approval</span>',
-  idle: '<span class="badge neutral">Stopped</span>',
+  running: `<span class="badge running"><i></i>${t("Running")}</span>`,
+  done: `<span class="badge positive">${t("Done")}</span>`,
+  waiting: `<span class="badge cautionary">${t("Needs approval")}</span>`,
+  idle: `<span class="badge neutral">${t("Stopped")}</span>`,
 };
 const statusBadge = (st) => (st && STATUS[st.state]) || "";
 
@@ -430,54 +433,58 @@ function compactTokens(n) {
 }
 
 const exactTokens = new Intl.NumberFormat("en-US");
-function tokenDetails(t) {
-  if (!t) return "";
-  return `Tokens used in this conversation: ${exactTokens.format(t.total)}\nLast request size (context in use): ${exactTokens.format(t.context)}` +
-    (t.window ? `\nContext window: ${exactTokens.format(t.window)}` : "");
+function tokenDetails(tokens) {
+  if (!tokens) return "";
+  return t("Tokens used in this conversation: {n}", { n: exactTokens.format(tokens.total) }) +
+    "\n" + t("Last request size (context in use): {n}", { n: exactTokens.format(tokens.context) }) +
+    (tokens.window ? "\n" + t("Context window: {n}", { n: exactTokens.format(tokens.window) }) : "");
 }
 
 // Prompt cache, shown while typing: once it has expired, the next message sends the whole conversation again.
 // Claude logs the lifetime. Codex and agy don't, so theirs is a guess from past gaps: warm within 1 h, cold after 3 h.
-function renderCache(el, t) {
+function renderCache(el, tokens) {
   const now = Date.now() / 1000;
-  const left = t?.cacheUntil ? t.cacheUntil - now : null;
-  const idle = left === null && t?.lastAt ? now - t.lastAt : null;
+  const left = tokens?.cacheUntil ? tokens.cacheUntil - now : null;
+  const idle = left === null && tokens?.lastAt ? now - tokens.lastAt : null;
   const cold = left !== null ? left <= 0 : idle !== null && idle >= 3 * 3600;
-  el.textContent = cold ? `Cache ${left === null ? "likely " : ""}cold · this message re-reads ${compactTokens(t.context)} tokens`
-    : left !== null ? `Cache warm · ${Math.ceil(left / 60)} min left`
-    : idle !== null && idle < 3600 ? "Cache likely warm" : "";
+  const n = cold && compactTokens(tokens.context);
+  el.textContent = cold ? (left === null ? t("Cache likely cold · this message re-reads {n} tokens", { n }) : t("Cache cold · this message re-reads {n} tokens", { n }))
+    : left !== null ? t("Cache warm · {n} min left", { n: Math.ceil(left / 60) })
+    : idle !== null && idle < 3600 ? t("Cache likely warm") : "";
   el.classList.toggle("cold", cold);
 }
-function renderTokens(el, t, short = false) {
-  const title = tokenDetails(t);
+function renderTokens(el, tokens, short = false) {
+  const title = tokenDetails(tokens);
   if (el.title === title) return;
   el.title = title;
-  el.textContent = t ? compactTokens(t.total) : "";
-  if (!t || short) return;
+  el.textContent = tokens ? compactTokens(tokens.total) : "";
+  if (!tokens || short) return;
   const ctx = document.createElement("span");
-  ctx.textContent = "ctx " + compactTokens(t.context) + (t.window ? "/" + compactTokens(t.window) : "");
-  if (t.window && t.context >= t.window * 0.8) ctx.className = "hot";
-  el.append(" tok · ", ctx);
+  ctx.textContent = t("ctx {n}", { n: compactTokens(tokens.context) + (tokens.window ? "/" + compactTokens(tokens.window) : "") });
+  if (tokens.window && tokens.context >= tokens.window * 0.8) ctx.className = "hot";
+  el.append(t(" tok · "), ctx);
 }
 
 /* ------------------------------------------------------------ session token report */
 const tokenDialog = $("#token-dialog");
 const tokenKinds = [
-  ["new", "New input"], ["cache_read", "Cache read"], ["cache_write", "Cache write"], ["output", "Output"],
+  ["new", t("New input")], ["cache_read", t("Cache read")], ["cache_write", t("Cache write")], ["output", t("Output")],
 ];
-const tokenDate = new Intl.DateTimeFormat("en-US", {
+const tokenDate = new Intl.DateTimeFormat(LOCALE, {
   month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
 
 function tokenTime(ts) {
   const date = new Date(ts);
   if (!ts || isNaN(date.getTime())) return "<time>—</time>";
-  return `<time datetime="${date.toISOString()}" title="${esc(date.toLocaleString())}">${tokenDate.format(date)}</time>`;
+  return `<time datetime="${date.toISOString()}" title="${esc(date.toLocaleString(LOCALE))}">${tokenDate.format(date)}</time>`;
 }
 
 function tokenCount(n) {
   return n == null ? "—" : `<span title="${exactTokens.format(n)}">${compactTokens(n)}</span>`;
 }
+
+const requestCount = (n, format) => n === 1 ? t("{n} request", { n: format(n) }) : t("{n} requests", { n: format(n) });
 
 function renderTokenAgent(agent) {
   $("#token-agent").innerHTML = agentIcon(agent) + esc(AGENT_NAMES[agent] || agent);
@@ -490,7 +497,7 @@ function tokenBar(counts) {
 }
 
 function tokenBreakdown(counts, total, thinkingKnown) {
-  return [...tokenKinds, ["thinking", "Thinking"]].map(([key, label]) => {
+  return [...tokenKinds, ["thinking", t("Thinking")]].map(([key, label]) => {
     const n = key === "thinking" && !thinkingKnown ? null : counts[key];
     const pct = total && n != null ? n * 100 / total : null;
     const share = pct == null ? "—" : pct > 0 && pct < 0.1 ? "&lt;0.1%" : Math.round(pct * 10) / 10 + "%";
@@ -509,7 +516,7 @@ function renderTokenSummary(report) {
   $("#compaction-count").textContent = compactions.length;
   $("#no-compactions").hidden = !!compactions.length;
   $(".token-compactions").innerHTML = compactions.slice().reverse().map(c => {
-    const trigger = { auto: "Auto", manual: "Manual" }[c.trigger] || "—";
+    const trigger = { auto: t("Auto"), manual: t("Manual") }[c.trigger] || "—";
     return `<div>${tokenTime(c.ts)}<span class="badge neutral">${trigger}</span>
       <b>${tokenCount(c.before)} → ${tokenCount(c.after)}</b></div>`;
   }).join("");
@@ -519,14 +526,14 @@ function renderTokenSummary(report) {
 
 function renderTokenTurn(row, turn, report) {
   const total = turn.new + turn.cache_read + turn.cache_write + turn.output;
-  const prompt = esc(turn.prompt || "No prompt recorded");
+  const prompt = esc(turn.prompt || t("No prompt recorded"));
   const limit = report.window ? " / " + tokenCount(report.window) : "";
   $("summary", row).innerHTML = `<span class="token-prompt" title="${prompt}">${prompt}</span>
     ${tokenTime(turn.ts)}<b>${tokenCount(total)}</b>
     <span class="token-bar" aria-hidden="true">${tokenBar(turn)}</span>${I.chevronR}`;
   $(".token-turn-info", row).innerHTML = `
     <div class="token-kinds">${tokenBreakdown(turn, total, report.thinkingKnown)}</div>
-    <div class="t-caption1">${tokenCount(turn.requests)} ${turn.requests === 1 ? "request" : "requests"} · Peak context ${tokenCount(turn.peak)}${limit}</div>`;
+    <div class="t-caption1">${requestCount(turn.requests, tokenCount)} · ${t("Peak context {n}", { n: tokenCount(turn.peak) + limit })}</div>`;
 }
 
 function openTokenReport(name) {
@@ -537,7 +544,7 @@ function openTokenReport(name) {
   $("#token-session").textContent = bare(name);
   renderTokenAgent(agentOf(sessionInfo(name)));
   $("#token-content").hidden = true;
-  status.textContent = "Loading token report…";
+  status.textContent = t("Loading token report…");
   tokenDialog.showModal();
   $("#token-body").scrollTop = 0;
 
@@ -594,7 +601,7 @@ function openTokenReport(name) {
 $("#token-close").onclick = () => tokenDialog.close();
 $("#term-tokens").onclick = () => openTokenReport(state.current);
 const tokenMenuItem = (name) => ({
-  icon: I.chart, label: "Token report", dialog: true, onClick: () => openTokenReport(name),
+  icon: I.chart, label: t("Token report"), dialog: true, onClick: () => openTokenReport(name),
 });
 
 function sessionMenu(name) {
@@ -603,13 +610,14 @@ function sessionMenu(name) {
     title: name,
     desc: s ? `${s.path} · ${s.command}` : "",
     items: [
-      { icon: I.open, label: "Open", onClick: () => openSession(name) },
+      { icon: I.open, label: t("Open"), onClick: () => openSession(name) },
       tokenMenuItem(name),
       ...awayMenuItem(name),
       ...pcsMenuItems(),
       ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
-      { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
-      { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
+      { icon: I.text, label: t("Theme: {name}", { name: THEME_NAMES[themePref()] }), desc: t("System → Light → Dark"), onClick: cycleTheme },
+      { icon: I.globe, label: t("Language · 언어"), desc: LANG_NAMES[langPref()], dialog: true, onClick: openLanguage },
+      { icon: I.trash, label: t("End session"), negative: true, onClick: () => confirmKill(name) },
     ],
   });
 }
@@ -618,12 +626,12 @@ function awayMenuItem(name) {
   const s = state.sessions.find((x) => x.name === name);
   if (agentOf(s) !== "claude" || s.host || (windowsLocal && !onLinux(name))) return [];
   return [{
-    icon: I.moon, label: `Away: ${s.away ? "On" : "Off"}`,
-    desc: "Claude keeps going until it needs your decision",
+    icon: I.moon, label: s.away ? t("Away: On") : t("Away: Off"),
+    desc: t("Claude keeps going until it needs your decision"),
     onClick: async () => {
       try {
         const { away } = await api(`/api/sessions/${encodeURIComponent(name)}/away`, { method: "POST", body: JSON.stringify({ on: !s.away }) });
-        toast(away ? "Away is on" : "Away is off", "positive");
+        toast(away ? t("Away is on") : t("Away is off"), "positive");
         loadSessions();
       } catch (err) { toast(err.message, "negative"); }
     },
@@ -646,19 +654,19 @@ for (const type of ["click", "keydown", "wheel"]) document.addEventListener(type
 
 function confirmKill(name) {
   menu({
-    title: `End “${name}”?`,
-    desc: sessionInfo(name)?.host ? "This ends the CLI on the Windows PC (its wm window closes). It can't be undone."
-      : "This ends the session and everything running in it. It can't be undone.",
+    title: t("End “{name}”?", { name }),
+    desc: sessionInfo(name)?.host ? t("This ends the CLI on the Windows PC (its wm window closes). It can't be undone.")
+      : t("This ends the session and everything running in it. It can't be undone."),
     actions: [
-      { label: "Cancel" },
+      { label: t("Cancel") },
       {
-        label: "End session", cls: "solid negative",
+        label: t("End session"), cls: "solid negative",
         onClick: async (btn) => {
           btn.classList.add("loading");
           try {
             await api(`/api/sessions/${encodeURIComponent(name)}`, { method: "DELETE" });
             closeSheet();
-            toast(`Ended ${name}`, "positive");
+            toast(t("Ended {name}", { name }), "positive");
             if (state.current === name) goHome(); else loadSessions();
           } catch (err) {
             btn.classList.remove("loading");
@@ -694,8 +702,8 @@ function claudeAccountRows(list) {
     <div class="cell">
       <div class="lead${a.active ? " claude" : ""}"><span class="t-label1" style="font-weight:700">${esc(a.number)}</span></div>
       <div class="body">
-        <div class="label"><span>${esc(a.label)}</span>${a.plan ? `<span class="badge neutral">${esc(a.plan)}</span>` : ""}${a.active ? '<span class="badge brand">Active</span>' : ""}</div>
-        <div class="usage">${meter("5h", a.fiveHour)}${meter("7d", a.sevenDay)}</div>
+        <div class="label"><span>${esc(a.label)}</span>${a.plan ? `<span class="badge neutral">${esc(a.plan)}</span>` : ""}${a.active ? `<span class="badge brand">${t("Active")}</span>` : ""}</div>
+        <div class="usage">${meter(t("5h"), a.fiveHour)}${meter(t("7d"), a.sevenDay)}</div>
       </div>
     </div>`).join("");
 }
@@ -722,16 +730,16 @@ function renderAccountManager() {
       <div class="profile-row" data-id="${esc(p.id)}">
         <strong class="t-body2">${esc(p.label)}</strong>
         <div class="profile-row-actions">
-          <button type="button" class="btn sm outlined assistive" data-profile-action="login" aria-label="Sign in to ${esc(p.label)}">Sign in</button>
-          <button type="button" class="icon-btn" data-profile-action="rename" aria-label="Rename ${esc(p.label)}" title="Rename">${I.edit}</button>
-          <button type="button" class="icon-btn" data-profile-action="remove" aria-label="Remove ${esc(p.label)}" title="Remove">${I.trash}</button>
+          <button type="button" class="btn sm outlined assistive" data-profile-action="login" aria-label="${t("Sign in to {name}", { name: esc(p.label) })}">${t("Sign in")}</button>
+          <button type="button" class="icon-btn" data-profile-action="rename" aria-label="${t("Rename {name}", { name: esc(p.label) })}" title="${t("Rename")}">${I.edit}</button>
+          <button type="button" class="icon-btn" data-profile-action="remove" aria-label="${t("Remove {name}", { name: esc(p.label) })}" title="${t("Remove")}">${I.trash}</button>
         </div>
       </div>`).join("");
     return `<section class="profile-group"><h3 class="t-label1">${AGENT_NAMES[agent]}</h3>
-      <div class="profile-row"><span class="t-body2">Default CLI login</span></div>
+      <div class="profile-row"><span class="t-body2">${t("Default CLI login")}</span></div>
       ${rows}</section>`;
-  }).join("") + `<section class="profile-group"><h3 class="t-label1">Claude accounts · cswap</h3>
-    ${claude.length ? `<div class="list">${claudeAccountRows(claude)}</div>` : `<p class="t-body2">Default Claude CLI login</p>`}
+  }).join("") + `<section class="profile-group"><h3 class="t-label1">${t("Claude accounts · cswap")}</h3>
+    ${claude.length ? `<div class="list">${claudeAccountRows(claude)}</div>` : `<p class="t-body2">${t("Default Claude CLI login")}</p>`}
   </section>`;
 }
 
@@ -749,8 +757,8 @@ function profileView(action, profile) {
   profileLabel.value = profile?.label || "";
   const confirmation = $("#profile-remove-message"), save = $("#profile-save");
   confirmation.hidden = !remove;
-  confirmation.textContent = remove ? `Remove “${profile.label}” from the account list? Its sign-in data will be kept.` : "";
-  save.textContent = add ? "Add profile" : remove ? "Remove profile" : "Save name";
+  confirmation.textContent = remove ? t("Remove “{name}” from the account list? Its sign-in data will be kept.", { name: profile.label }) : "";
+  save.textContent = add ? t("Add profile") : remove ? t("Remove profile") : t("Save name");
   save.classList.toggle("negative", remove);
   save.classList.toggle("primary", !remove);
   if (remove) $("#profile-back").focus();
@@ -765,7 +773,7 @@ async function openAccounts() {
   renderAccountManager();
   const main = $("#account-main");
   main.inert = true;
-  profileStatus.textContent = "Loading accounts…";
+  profileStatus.textContent = t("Loading accounts…");
   const error = await loadAccounts();
   main.inert = false;
   if (accountDialog.open) profileStatus.textContent = error?.message || "";
@@ -782,7 +790,7 @@ async function runProfileAction(button, action) {
   profilesBusy = true;
   const view = button.closest("#account-main, #profile-editor");
   view.inert = true;
-  profileStatus.textContent = "Working…";
+  profileStatus.textContent = t("Working…");
   try { await action(); }
   catch (err) { profileStatus.textContent = err.message; }
   finally {
@@ -814,7 +822,7 @@ profileEditor.addEventListener("submit", (event) => {
   const { action, profile } = profileEdit;
   const label = profileLabel.value.trim();
   if (action !== "remove" && !label) {
-    profileStatus.textContent = "Enter a profile name.";
+    profileStatus.textContent = t("Enter a profile name.");
     profileLabel.focus();
     return;
   }
@@ -862,29 +870,29 @@ function validateNew() {
   msg.className = "message";
   field.classList.remove("invalid");
   if (name && !ok) {
-    msg.textContent = "Letters, numbers, - and _ only (max 40).";
+    msg.textContent = t("Letters, numbers, - and _ only (max 40).");
     msg.classList.add("negative"); field.classList.add("invalid");
   } else if (state.sessions.some((s) => s.name === (form.pc ? LX : "") + name)) {
     ok = false;
-    msg.textContent = "A session with this name already exists.";
+    msg.textContent = t("A session with this name already exists.");
     msg.classList.add("negative"); field.classList.add("invalid");
   } else {
-    msg.textContent = "Letters, numbers, - and _ only.";
+    msg.textContent = t("Letters, numbers, - and _ only.");
   }
-  $("#workspace-preview").textContent = form.autoFolder && ok ? `Creates ~/Domus/${name} (numbered if taken)` : "";
+  $("#workspace-preview").textContent = form.autoFolder && ok ? t("Creates ~/Domus/{name} (numbered if taken)", { name }) : "";
   $("#btn-create").disabled = !ok || (!form.autoFolder && !form.dir.value.trim());
   return ok;
 }
 
 // single-choice chip rows ("Default" = no flag): model and effort for every agent but Shell
-const choiceChips = (key, list, cur) => `<div class="chips" role="radiogroup" aria-label="${key}" data-opt="${key}">${["", ...list].map((v) =>
-  `<button type="button" class="chip" role="radio" data-v="${esc(v)}" aria-checked="${v === cur}">${v ? esc(v) : "Default"}</button>`).join("")}</div>`;
+const choiceChips = (key, list, cur) => `<div class="chips" role="radiogroup" aria-label="${OPT_NAMES[key]}" data-opt="${key}">${["", ...list].map((v) =>
+  `<button type="button" class="chip" role="radio" data-v="${esc(v)}" aria-checked="${v === cur}">${v ? esc(v) : t("Default")}</button>`).join("")}</div>`;
 
 function renderAgentOpts(agent) {
   $("#agent-opts").hidden = agent === "shell";
   $("#agent-opts").innerHTML = agent === "shell" ? "" :
-    `<div class="opt-row"><span>Model</span>${choiceChips("model", MODELS[agent], form.model)}</div>` +
-    `<div class="opt-row"><span>Effort</span>${choiceChips("effort", EFFORTS, form.effort)}</div>`;
+    `<div class="opt-row"><span>${t("Model")}</span>${choiceChips("model", MODELS[agent], form.model)}</div>` +
+    `<div class="opt-row"><span>${t("Effort")}</span>${choiceChips("effort", EFFORTS, form.effort)}</div>`;
 }
 $("#agent-opts").addEventListener("click", (e) => {
   const c = e.target.closest("[data-v]");
@@ -893,7 +901,7 @@ $("#agent-opts").addEventListener("click", (e) => {
   renderAccountChips();
 });
 
-const AGENT_HINT = { claude: "Uses your Claude CLI login.", codex: "Runs Codex CLI.", gemini: "Runs Antigravity CLI (agy).", shell: "A plain login shell, no agent." };
+const AGENT_HINT = { claude: t("Uses your Claude CLI login."), codex: t("Runs Codex CLI."), gemini: t("Runs Antigravity CLI (agy)."), shell: t("A plain login shell, no agent.") };
 
 // desktop: four agent icons; phone: text chips. Both: model and effort chips below
 function renderAccountChips() {
@@ -901,7 +909,7 @@ function renderAccountChips() {
   $("#account-chips").innerHTML = desk.on
     ? Object.entries(AGENT_NAMES).map(([a, label]) =>
       `<button type="button" class="chip agent-chip" data-acc="${a}" aria-pressed="${a === agent}" aria-label="${label}" title="${label}">${I[a]}</button>`).join("")
-    : [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"], ["shell", "Shell only"]].map(([id, label, meta]) =>
+    : [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"], ["shell", t("Shell only")]].map(([id, label, meta]) =>
       `<button type="button" class="chip" data-acc="${id}" aria-pressed="${id === agent}">${esc(label)}${meta ? ` <span class="meta">${esc(meta)}</span>` : ""}</button>`).join("");
   renderAgentOpts(agent);
   renderProfiles();
@@ -914,12 +922,12 @@ function renderProfiles() {
   const accounts = claude ? src.accounts || [] : (src.profiles || []).filter((p) => p.agent === agent);
   const cswap = claude && accounts.length > 0;
   $("#session-profiles").hidden = !(cswap || PROFILE_AGENTS.includes(agent));
-  $("#account-msg").textContent = cswap ? "Auto uses cswap’s account selection for this folder."
-    : form.pc && agent === "shell" ? "A plain login shell on the Linux server." : AGENT_HINT[agent];
+  $("#account-msg").textContent = cswap ? t("Auto uses cswap’s account selection for this folder.")
+    : form.pc && agent === "shell" ? t("A plain login shell on the Linux server.") : AGENT_HINT[agent];
   if ($("#session-profiles").hidden) return;
-  const options = claude ? [["auto", "Auto"], ...accounts.map(a => [
-    String(a.number), [a.label || "#" + a.number, a.plan, a.fiveHour == null ? "" : "5h " + Math.round(a.fiveHour) + "%"].filter(Boolean).join(" · "),
-  ])] : [["", "Default"], ...accounts.map((p) => [p.id, p.label])];
+  const options = claude ? [["auto", t("Auto")], ...accounts.map(a => [
+    String(a.number), [a.label || "#" + a.number, a.plan, a.fiveHour == null ? "" : t("5h") + " " + Math.round(a.fiveHour) + "%"].filter(Boolean).join(" · "),
+  ])] : [["", t("Default")], ...accounts.map((p) => [p.id, p.label])];
   if (!claude && !options.some(([id]) => id === form.profile)) form.profile = "";
   $("#profile-chips").innerHTML = options.map(([id, label]) =>
     `<button type="button" class="chip" data-profile="${esc(id)}" aria-pressed="${(claude ? form.account : form.profile) === id}">${esc(label)}</button>`).join("");
@@ -978,7 +986,7 @@ async function openNewSession(dir, account = "auto") {
     }, () => {});
   }
   $("#pick-folder").hidden = !windowsLocal || !!form.pc;
-  $("#new-title").textContent = form.pc ? "New session on Linux server" : "New session";
+  $("#new-title").textContent = form.pc ? t("New session on Linux server") : t("New session");
   form.nameTouched = false;
   $("#new-project-name").value = "";
   form.account = account;
@@ -1020,8 +1028,8 @@ async function loadBrowse(path, quiet) {
       `<button type="button" data-path="${esc(parts.slice(0, i + 1).join("/") + (!i && p.endsWith(":") ? "/" : ""))}">${esc(p)}</button>`).join("<span>/</span>");
     $("#browse-list").innerHTML = (d.dirs.map((n) =>
       `<button type="button" class="browse-row" data-name="${esc(n)}">${I.folder}<span>${esc(n)}</span>${I.chevronR}</button>`).join("") ||
-      `<div class="browse-note">No subfolders</div>`) +
-      (d.truncated ? `<div class="browse-note">Showing the first ${d.dirs.length} folders.</div>` : "");
+      `<div class="browse-note">${t("No subfolders")}</div>`) +
+      (d.truncated ? `<div class="browse-note">${t("Showing the first {n} folders.", { n: d.dirs.length })}</div>` : "");
   } catch (err) {
     if (quiet || seq !== browse.seq) return;
     $("#browse-list").innerHTML = `<div class="browse-note negative"></div>`;
@@ -1083,7 +1091,7 @@ async function createSession() {
       if (cwd) {
         try { await saveProjectName(pre + cwd, project); renderDesk(); }
         catch (err) { toast(err.message, "negative"); }
-      } else toast("Session started. Use the folder pencil to name the project.", "cautionary");
+      } else toast(t("Session started. Use the folder pencil to name the project."), "cautionary");
     }
     // Use an empty pane first, then stack over the least recently active pane.
     if (desk.on) placeIn(subTarget(null) || desk.panes[desk.focused], name); else openSession(name);
@@ -1124,6 +1132,8 @@ const terminalAppearance = () => lightTheme()
   ? { theme: LIGHT_TERM_THEME, minimumContrastRatio: LIGHT_TERM_CONTRAST }
   : { theme: DARK_TERM_THEME, minimumContrastRatio: 1 };
 
+const HISTORY_STATUS = [t("Viewing history · return to live"), t("Transcript · return to live")];
+
 class Sess {
   /** el: {term, chat, list, foot, compose, status, chips?} (chips = desktop upload chips); a `.subs` row in chat is optional.
    *  hooks: {input(), chatLoaded(), view(name), ended(name), subs(list), openSub(bubble)} */
@@ -1147,7 +1157,7 @@ class Sess {
         if (rewriteProvider()) {
           localStorage.removeItem(rewriteKey);
           syncRewriteSettings();
-          toast("Auto-rewrite off");
+          toast(t("Auto-rewrite off"));
         } else {
           openSetup();
           rewriteSelect.focus();
@@ -1240,7 +1250,7 @@ class Sess {
     sock.binaryType = "arraybuffer";
     this.ws = sock;
     this.fixed = null;
-    this.setStatus(this.retry ? "Reconnecting…" : "Connecting…");
+    this.setStatus(this.retry ? t("Reconnecting…") : t("Connecting…"));
     sock.onopen = () => {
       if (this.ws !== sock) return;
       this.retry = 0;
@@ -1280,7 +1290,7 @@ class Sess {
       }
       const delay = Math.min(1000 * 2 ** this.retry, 10000);
       this.retry++;
-      this.setStatus(`Disconnected · ${coarse ? "tap" : "click"} to retry`, "#ff6363");
+      this.setStatus(coarse ? t("Disconnected · tap to retry") : t("Disconnected · click to retry"), "#ff6363");
       this.retryTimer = setTimeout(() => this.name === name && this.connect(), delay);
     };
   }
@@ -1319,7 +1329,7 @@ class Sess {
         if (!lines || this.ws !== sock || !this.visible() || this.mode !== "term") return;
         if (lines > 0 && !this.scrolled) {
           this.scrolled = true;
-          this.setStatus("Viewing history · return to live", "#3385ff");
+          this.setStatus(HISTORY_STATUS[0], "#3385ff");
         }
         if ((windowsLocal && !onLinux(this.name)) || this.fixed || sessionInfo(this.name)?.host) {
           const term = this.term;
@@ -1361,14 +1371,14 @@ class Sess {
     const view = this.historyView = document.createElement("pre");
     view.className = "terminal-history";
     this.el.term.append(view);
-    this.setStatus("Transcript · return to live", "#3385ff");
+    this.setStatus(HISTORY_STATUS[1], "#3385ff");
     try {
       const data = await api(`/api/sessions/${encodeURIComponent(this.name)}/chat?transcript=1`);
       if (this.historyView !== view) return;
       const text = (data.messages || [])
         .filter(m => m.kind === "user" || m.kind === "assistant")
-        .map(m => `${m.kind === "user" ? "You" : "Assistant"}\n${m.text}`).join("\n\n");
-      view.textContent = text || "No conversation messages yet.";
+        .map(m => `${m.kind === "user" ? t("You") : t("Assistant")}\n${m.text}`).join("\n\n");
+      view.textContent = text || t("No conversation messages yet.");
       view.scrollTop = view.scrollHeight - view.clientHeight - 80;
     } catch {
       if (this.historyView === view) this.exitScroll();
@@ -1383,7 +1393,7 @@ class Sess {
     if (this.historyView) { this.historyView.remove(); this.historyView = null; }
     else if ((windowsLocal && !onLinux(this.name)) || this.fixed || sessionInfo(this.name)?.host) this.term?.scrollToBottom();
     else this.send({ t: "s", n: 0 });
-    if (/^(Viewing|Transcript)/.test(this.el.status.lastElementChild.textContent)) this.setStatus(null);
+    if (HISTORY_STATUS.includes(this.el.status.lastElementChild.textContent)) this.setStatus(null);
   }
 
   /* composer */
@@ -1434,12 +1444,12 @@ class Sess {
     bar.hidden = true;
     bar.className = "chat-actions";
     bar.innerHTML = `<div class="answer-panel" hidden>
-      <pre aria-label="Live terminal question"></pre>
+      <pre aria-label="${t("Live terminal question")}"></pre>
       <div class="answer-keys"></div>
-      </div><div class="steer-popup" role="group" aria-label="Message delivery" hidden>
-        <span role="status">Message queued</span>
-        <button type="button" class="chip" data-wait>Keep queued</button>
-        <button type="button" class="chip" data-deliver>Send now</button></div>`;
+      </div><div class="steer-popup" role="group" aria-label="${t("Message delivery")}" hidden>
+        <span role="status">${t("Message queued")}</span>
+        <button type="button" class="chip" data-wait>${t("Keep queued")}</button>
+        <button type="button" class="chip" data-deliver>${t("Send now")}</button></div>`;
     composer.before(bar);
     this.answer = $(".answer-panel", bar);
     this.popup = $(".steer-popup", bar);
@@ -1487,7 +1497,7 @@ class Sess {
     const question = agent !== "claude" && !/trust this folder|would you like to run|approval required/i.test(lines.join(" ")) &&
       /(?:to (?:add|clear) notes|to submit answer|navigate questions|type (?:your |an )?(?:answer|response)|enter (?:your |an )?(?:answer|response)|enter to submit\b)/i.test(footer);
     this.answer.hidden = !question;
-    this.el.compose.placeholder = question ? "Reply to the question…" : this.placeholder;
+    this.el.compose.placeholder = question ? t("Reply to the question…") : this.placeholder;
     if (question) {
       const pre = $("pre", this.answer);
       const text = lines.join("\n");
@@ -1519,7 +1529,7 @@ class Sess {
 
   reply(text, withEnter) {
     if (!this.canAnswer() || this.replying || this.pasting) return;
-    if (this.uploads.length) return toast("Remove attachments before answering.");
+    if (this.uploads.length) return toast(t("Remove attachments before answering."));
     const sock = this.ws;
     if (!text) { if (withEnter) this.sendInput("\r"); return; }
     this.sendInput(`\x1b[200~${text}\x1b[201~`);
@@ -1544,13 +1554,13 @@ class Sess {
     if (button.hidden) this.closeAnswer();
     else this.updateAnswer();
     button.setAttribute("aria-pressed", String(!!provider));
-    button.title = provider ? `Turn off auto-rewrite (${rewriteNames[provider]})` : "Set up AI prompt rewriting";
+    button.title = provider ? t("Turn off auto-rewrite ({name})", { name: rewriteNames[provider] }) : t("Set up AI prompt rewriting");
     button.setAttribute("aria-label", button.title);
   }
 
   async rewrite(item) {
     const controller = this.rewriteRequest = new AbortController();
-    this.setStatus(`Rewriting with ${rewriteNames[item.provider]} · cancel`);
+    this.setStatus(t("Rewriting with {name} · cancel", { name: rewriteNames[item.provider] }));
     try {
       const { prompt } = await api("/api/rewrite", {
         method: "POST", signal: controller.signal,
@@ -1563,7 +1573,7 @@ class Sess {
       if (controller.signal.aborted || this.prompts[0] !== item) return;
       this.restorePrompts();
       this.setStatus(null);
-      toast("Rewrite failed. Your original draft was restored. Check Setup or turn auto-rewrite off.", "cautionary", 6000);
+      toast(t("Rewrite failed. Your original draft was restored. Check Setup or turn auto-rewrite off."), "cautionary", 6000);
     } finally {
       if (this.rewriteRequest === controller) {
         this.rewriteRequest = null;
@@ -1615,7 +1625,9 @@ class Sess {
     }
     if (sock?.readyState !== WebSocket.OPEN || !this.promptReady()) {
       if (item.awaitDecision) { item.awaitDecision = false; this.updateAnswer(); }
-      this.setStatus(`${this.prompts.length} queued${item.steer ? " to steer" : ""} · ${coarse ? "tap" : "click"} to edit`);
+      const n = this.prompts.length;
+      this.setStatus(item.steer ? (coarse ? t("{n} queued to steer · tap to edit", { n }) : t("{n} queued to steer · click to edit", { n }))
+        : coarse ? t("{n} queued · tap to edit", { n }) : t("{n} queued · click to edit", { n }));
       return;
     }
     // Antigravity has no reliable recall after Enter. Hold the actual queued draft
@@ -1647,7 +1659,7 @@ class Sess {
     this.promptTimer = setTimeout(() => {
       if (this.ws !== sock || sock.readyState !== WebSocket.OPEN) {
         this.restorePrompts();
-        toast("Connection changed after paste. Check Terminal before resending.", "cautionary");
+        toast(t("Connection changed after paste. Check Terminal before resending."), "cautionary");
         return;
       }
       if (this.trust || this.answer?.hidden === false) {
@@ -1694,7 +1706,7 @@ class Sess {
       c.value = text; // keep it (with any upload paths) rather than send into a closed socket
       this.grow();
       this.saveDraft();
-      toast("Not connected. Your message is kept; send it again once reconnected.", "cautionary", 4000);
+      toast(t("Not connected. Your message is kept; send it again once reconnected."), "cautionary", 4000);
       return;
     }
     if (text) {
@@ -1735,7 +1747,7 @@ class Sess {
   async uploadFiles(files) {
     const list = [...files];
     for (const [i, raw] of list.entries()) {
-      toast(list.length > 1 ? `Uploading ${i + 1} of ${list.length}…` : "Uploading…", "normal", 60000);
+      toast(list.length > 1 ? t("Uploading {i} of {n}…", { i: i + 1, n: list.length }) : t("Uploading…"), "normal", 60000);
       try {
         const file = await shrinkImage(raw);
         const fd = new FormData();
@@ -1747,7 +1759,7 @@ class Sess {
         return;
       }
     }
-    toast(list.length > 1 ? `${list.length} files attached` : this.desktop ? "Attached" : "Attached · path added to your message", "positive");
+    toast(list.length > 1 ? t("{n} files attached", { n: list.length }) : this.desktop ? t("File attached") : t("Attached · path added to your message"), "positive");
   }
 
   addUpload(path, file) {
@@ -1765,7 +1777,7 @@ class Sess {
     const box = this.el.chips;
     if (!box) return;
     box.hidden = !this.uploads.length;
-    box.innerHTML = this.uploads.map((u, i) => `<span class="up-chip" title="${esc(u.path)}">${u.url ? `<img src="${u.url}" alt="">` : I.file}<span>${esc(u.name)}</span><button type="button" class="icon-btn" data-rm="${i}" aria-label="Remove ${esc(u.name)}">${I.close}</button></span>`).join("");
+    box.innerHTML = this.uploads.map((u, i) => `<span class="up-chip" title="${esc(u.path)}">${u.url ? `<img src="${u.url}" alt="">` : I.file}<span>${esc(u.name)}</span><button type="button" class="icon-btn" data-rm="${i}" aria-label="${t("Remove {name}", { name: esc(u.name) })}">${I.close}</button></span>`).join("");
   }
 
   /* chat */
@@ -1775,7 +1787,7 @@ class Sess {
     const text = input.value.trim(), sock = this.ws;
     if (!text) return;
     // The text stays in the field until the card goes away, so a dropped socket only needs a notice.
-    const lost = () => toast("Connection dropped. Your text is still in the box; check Terminal, then Send again.", "cautionary", 5000);
+    const lost = () => toast(t("Connection dropped. Your text is still in the box; check Terminal, then Send again."), "cautionary", 5000);
     if (sock?.readyState !== WebSocket.OPEN) return lost();
     const steps = [...JSON.parse(row.dataset.keys), `\x1b[200~${text}\x1b[201~`, "\r"];
     let stopped = false;
@@ -1822,13 +1834,13 @@ class Sess {
     this.closeAnswer();
     this.trust = screen;
     this.el.chat.classList.add("trust-open");
-    this.el.foot.innerHTML = `<div class="approval" role="group" aria-label="Gemini folder trust">
-      <div class="t-label1">Gemini · Do you trust this folder?</div>
+    this.el.foot.innerHTML = `<div class="approval" role="group" aria-label="${t("Gemini folder trust")}">
+      <div class="t-label1">${t("Gemini · Do you trust this folder?")}</div>
       <p><strong dir="auto">${esc(screen.folder)}</strong></p>
-      <p>Antigravity CLI requires permission to read, edit, and execute files here.</p>
-      <div class="opts"><button class="key opt" data-trust="yes">Yes, I trust this folder</button>
-      <button class="key opt" data-trust="no">No, exit</button></div>
-      <button class="key" data-view="term">Open Terminal</button></div>`;
+      <p>${t("Antigravity CLI requires permission to read, edit, and execute files here.")}</p>
+      <div class="opts"><button class="key opt" data-trust="yes">${t("Yes, I trust this folder")}</button>
+      <button class="key opt" data-trust="no">${t("No, exit")}</button></div>
+      <button class="key" data-view="term">${t("Open Terminal")}</button></div>`;
     this.el.chat.scrollTop = this.el.chat.scrollHeight;
   }
 
@@ -1856,7 +1868,7 @@ class Sess {
         if (!i) this.sendInput(choice === "yes" ? "\x1b[A" : "\x1b[B");
         await new Promise(resolve => setTimeout(resolve, 40));
       }
-      toast("Gemini did not change selection. Check Terminal.", "cautionary");
+      toast(t("Gemini did not change selection. Check Terminal."), "cautionary");
     } finally {
       if (this.trustAction === card) {
         this.trustAction = null;
@@ -1878,7 +1890,7 @@ class Sess {
       const img = new Image();
       img.className = "chat-image";
       img.referrerPolicy = "no-referrer";
-      img.alt = "Image preview";
+      img.alt = t("Image preview");
       img.src = button.dataset.preview;
       button.previousElementSibling.append(img);
       button.remove();
@@ -1931,7 +1943,7 @@ class Sess {
     this.subs = list;
     if (!this.el.subs) return;
     const html = list.map((b, i) => `<button type="button" class="sub-b${b.running ? " on" : ""}" data-sub="${i}" draggable="${this.desktop}" title="${esc(b.title)}">
-      <span class="t">${agentIcon(b.agent)} ${esc(b.title)}</span><span class="m">${b.running ? "<i></i>Running" : "Done"}${subModel(b) ? ` · ${esc(subModel(b))}` : ""}</span></button>`).join("");
+      <span class="t">${agentIcon(b.agent)} ${esc(b.title)}</span><span class="m">${b.running ? "<i></i>" + t("Running") : t("Done")}${subModel(b) ? ` · ${esc(subModel(b))}` : ""}</span></button>`).join("");
     if (html === this.subsHTML) return;
     this.subsHTML = html;
     this.el.subs.innerHTML = html;
@@ -1952,20 +1964,20 @@ class Sess {
         if (group.length <= 2) { html.push(`<div class="tools">${group.map(toolRow).join("")}</div>`); continue; }
         const errs = group.filter((t) => t.error).length;
         const last = group[group.length - 1];
-        html.push(`<details class="tools" data-key="${esc(key)}"${this.openGroups.has(key) ? " open" : ""}><summary>${group.length} tool calls${errs ? ` · ${errs} failed` : ""} · <b>${esc(last.name)}</b> ${esc(last.text)}</summary>${group.map(toolRow).join("")}</details>`);
+        html.push(`<details class="tools" data-key="${esc(key)}"${this.openGroups.has(key) ? " open" : ""}><summary>${t("{n} tool calls", { n: group.length })}${errs ? " · " + t("{n} failed", { n: errs }) : ""} · <b>${esc(last.name)}</b> ${esc(last.text)}</summary>${group.map(toolRow).join("")}</details>`);
       } else if (m.kind === "user") {
-        const previews = (m.previews || []).map(src => `<img class="chat-image" loading="lazy" src="${esc(src)}" alt="Attached image">`).join("");
-        const img = m.images ? `<span class="img">📷 ${m.images > 1 ? `${m.images} images` : "image"}</span>${m.text ? "\n" : ""}` : "";
+        const previews = (m.previews || []).map(src => `<img class="chat-image" loading="lazy" src="${esc(src)}" alt="${t("Attached image")}">`).join("");
+        const img = m.images ? `<span class="img">📷 ${m.images > 1 ? t("{n} images", { n: m.images }) : t("image")}</span>${m.text ? "\n" : ""}` : "";
         html.push(`<div class="bubble me">${img}${previews}${inline(esc(m.text), scope, false)}</div>`);
         if (m.fb) html.push(fbHTML(m.fb, `fb|${m.ts}|${i}`, this.openGroups));
       } else if (m.kind === "assistant") {
         html.push(`<div class="bubble ai md">${md(m.text, scope)}</div>`);
       } else if (m.kind === "note") {
-        html.push(`<div class="note">${esc(m.text)}</div>`);
+        html.push(`<div class="note">${esc(SERVER_NOTES[m.text] || m.text)}</div>`);
       }
     }
     this.el.list.innerHTML = html.join("") ||
-      `<div class="empty"><div class="t-headline2">No messages yet</div><div class="t-body2">Send Claude a message below.</div></div>`;
+      `<div class="empty"><div class="t-headline2">${t("No messages yet")}</div><div class="t-body2">${t("Send Claude a message below.")}</div></div>`;
   }
 
   renderFoot(status, ch) {
@@ -1974,11 +1986,11 @@ class Sess {
     const st = status && status.state;
     let html = "";
     if (ch && ch.options && ch.options.length) html = choicesHTML(ch);
-    else if (st === "running") html = `<div class="typing"><i></i><i></i><i></i><span>Working…</span></div>`;
+    else if (st === "running") html = `<div class="typing"><i></i><i></i><i></i><span>${t("Working…")}</span></div>`;
     else if (st === "waiting") {
-      html = `<div class="approval"><div class="t-label1">Needs approval</div><p>${esc(status.message || "Claude is waiting for your permission.")}</p>
-        <div class="row">${[["1", "1"], ["2", "2"], ["3", "3"], ["Esc · No", "\x1b"]].map(([l, k]) => `<button class="key" data-send="${esc(k)}">${esc(l)}</button>`).join("")}
-        <button class="key" data-view="reader">See options</button></div></div>`;
+      html = `<div class="approval"><div class="t-label1">${t("Needs approval")}</div><p>${esc(status.message || t("Claude is waiting for your permission."))}</p>
+        <div class="row">${[["1", "1"], ["2", "2"], ["3", "3"], [t("Esc · No"), "\x1b"]].map(([l, k]) => `<button class="key" data-send="${esc(k)}">${esc(l)}</button>`).join("")}
+        <button class="key" data-view="reader">${t("See options")}</button></div></div>`;
     }
     // Compare serialized forms: esc's &#39; never round-trips, so a raw compare re-rendered (and wiped the Other field) every poll.
     const next = document.createElement("template"), foot = this.el.foot;
@@ -2023,19 +2035,19 @@ class Sess {
         if (!data.transcript) {
           const agent = past?.agent || state.sessions.find((s) => s.name === name)?.agent;
           const who = { claude: "Claude", codex: "Codex", gemini: "Gemini" }[agent];
-          const other = windowsLocal ? "Check Terminal for sign-in or approval prompts." :
-            `Try the ${this.desktop ? "Terminal" : "Reader"} view.`;
-          const [head, body] = who ? ["No messages yet", `Start chatting with ${who} below; the conversation shows up here once ${who} writes it. ${other}`]
-            : agent === "shell" ? ["Shell session", `A plain shell has no chat. ${other}`]
-            : ["No conversation here", `This session isn't running Claude, Codex or Gemini, or it hasn't written a transcript yet. ${other}`];
-          this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">${head}</div><div class="t-body2">${esc(body)}</div></div>`;
+          const other = windowsLocal ? t("Check Terminal for sign-in or approval prompts.") :
+            this.desktop ? t("Try the Terminal view.") : t("Try the Reader view.");
+          const [head, body] = who ? [t("No messages yet"), t("Start chatting with {who} below; the conversation shows up here once {who} writes it.", { who })]
+            : agent === "shell" ? [t("Shell session"), t("A plain shell has no chat.")]
+            : [t("No conversation here"), t("This session isn't running Claude, Codex or Gemini, or it hasn't written a transcript yet.")];
+          this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">${head}</div><div class="t-body2">${esc(body)} ${other}</div></div>`;
         } else this.renderChat(data.messages);
       }
       if (stick) chat.scrollTop = chat.scrollHeight;
       this.hooks.chatLoaded?.();
     } catch (err) {
       // the status pill covers live sessions; a past one has nothing else to show the error
-      if (past && past === this.past && coach === chatCoach(past, name)) this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">Can't open this conversation</div><div class="t-body2">${esc(err.message)}</div></div>`;
+      if (past && past === this.past && coach === chatCoach(past, name)) this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">${t("Can't open this conversation")}</div><div class="t-body2">${esc(err.message)}</div></div>`;
     }
     finally {
       this.chatBusy = false;
@@ -2052,13 +2064,13 @@ function choicesHTML(ch) {
   const btn = (label, keys, cls = "", extra = "") =>
     `<button class="key${cls}" data-keys="${esc(JSON.stringify(keys))}"${extra}>${esc(label)}</button>`;
   const opts = ch.options.map((o, i) => o.other
-    ? `<div class="other-row" data-keys="${esc(JSON.stringify(move(i)))}"><input class="other-in" placeholder="${esc(`${o.n}. ${o.label}…`)}" aria-label="${esc(o.label)}" enterkeyhint="send"><button class="key accent" data-other-send="1">Send</button></div>`
+    ? `<div class="other-row" data-keys="${esc(JSON.stringify(move(i)))}"><input class="other-in" placeholder="${esc(`${o.n}. ${o.label}…`)}" aria-label="${esc(o.label)}" enterkeyhint="send"><button class="key accent" data-other-send="1">${t("Send")}</button></div>`
     : o.keys ? btn(o.label, o.keys, " opt") // an unnumbered list: arrows from the cursor, then Enter
     : btn(`${o.n}. ${"checked" in o ? (o.checked ? "☑ " : "☐ ") : ""}${o.label}`, [String(o.n)], o.checked ? " opt on" : " opt", ` aria-pressed="${!!o.checked}"`));
   const submit = ch.multi && ch.submit ? btn(ch.submit, [...move(ch.options.length), "\r"], " accent") : "";
-  return `<div class="approval"><div class="t-label1">${ch.multi ? "Choose any" : "Choose one"}</div><p>${esc(ch.title || "")}</p>
+  return `<div class="approval"><div class="t-label1">${ch.multi ? t("Choose any") : t("Choose one")}</div><p>${esc(ch.title || "")}</p>
     <div class="opts">${opts.join("")}</div>
-    <div class="row">${submit}<button class="key" data-send="\x1b">Esc · Cancel</button><button class="key" data-view="reader">See options</button></div></div>`;
+    <div class="row">${submit}<button class="key" data-send="\x1b">${t("Esc · Cancel")}</button><button class="key" data-view="reader">${t("See options")}</button></div></div>`;
 }
 
 /* ------------------------------------------------------------ Agent PC */
@@ -2068,11 +2080,11 @@ const pcsLinks = document.querySelectorAll(".pcs-link");
 let pcsHost, pcsData, pcsRequest, pcsTimer;
 
 function pcsChoice() {
-  if (!pcsData) return pcsRequest ? "Checking…" : "Unavailable";
-  return pcsData.default || (pcsData.active ? `Auto · ${pcsData.active}` : "Auto");
+  if (!pcsData) return pcsRequest ? t("Checking…") : t("Unavailable");
+  return pcsData.default || (pcsData.active ? t("Auto · {name}", { name: pcsData.active }) : t("Auto"));
 }
 function pcsMenuItems() {
-  return pcsHost ? [{ icon: I.monitor, label: "Agent PC", desc: pcsChoice(), dialog: true, onClick: openPcs }] : [];
+  return pcsHost ? [{ icon: I.monitor, label: t("Agent PC"), desc: pcsChoice(), dialog: true, onClick: openPcs }] : [];
 }
 function renderPcsLinks() {
   for (const link of pcsLinks) {
@@ -2104,35 +2116,35 @@ function renderPcs() {
     return p.online || !Number.isFinite(seen) || seen >= cutoff;
   });
   pcsAll.hidden = recent.length === pcs.length;
-  pcsAll.textContent = all ? "Show fewer" : `Show all (${pcs.length})`;
+  pcsAll.textContent = all ? t("Show fewer") : t("Show all ({n})", { n: pcs.length });
   function option(name, detail, actions = "") {
     return `<div class="cell">
       <label><input type="radio" name="agent-pc" id="pcs-radio-${esc(name)}" value="${esc(name)}" ${name === pinned ? "checked" : ""}>
-        <span class="body"><span class="label"><span>${esc(name || "Auto")}</span>
-          ${name && name === active ? '<span class="badge brand">Active</span>' : ""}
+        <span class="body"><span class="label"><span>${esc(name || t("Auto"))}</span>
+          ${name && name === active ? `<span class="badge brand">${t("Active")}</span>` : ""}
         </span><span class="desc">${detail}</span></span>
       </label>${actions}</div>`;
   }
   const rows = (all ? pcs : recent).map(p => {
     const name = esc(p.name);
     const dot = `<i class="dot${p.online ? " online" : ""}"></i>`;
-    let detail = p.online ? (p.ready ? "Ready" : "Helper not installed") : "Offline";
+    let detail = p.online ? (p.ready ? t("Ready") : t("Helper not installed")) : t("Offline");
     if (p.idle != null) {
       const i = Math.floor(p.idle);
-      detail += ` · used ${i < 60 ? `${i}s` : i < 3600 ? `${Math.floor(i / 60)}m` : `${Math.floor(i / 3600)}h`} ago`;
+      detail += " · " + (i < 60 ? t("used {n}s ago", { n: i }) : i < 3600 ? t("used {n}m ago", { n: Math.floor(i / 60) }) : t("used {n}h ago", { n: Math.floor(i / 3600) }));
     }
     let actions = "";
     if (!p.online && p.mac) {
-      actions = p.waking ? '<span class="badge cautionary">Waking…</span>' :
-        `<button class="btn sm outlined primary" id="pcs-wake-${name}" data-wake="${name}" aria-label="Wake ${name}">Wake</button>`;
+      actions = p.waking ? `<span class="badge cautionary">${t("Waking…")}</span>` :
+        `<button class="btn sm outlined primary" id="pcs-wake-${name}" data-wake="${name}" aria-label="${t("Wake {name}", { name })}">${t("Wake")}</button>`;
     }
     actions += p.mac
-      ? `<button class="icon-btn" id="pcs-mac-${name}" data-mac="${name}" title="Edit MAC address for ${name}" aria-label="Edit MAC address for ${name}">${I.edit}</button>`
-      : `<button class="chip" id="pcs-mac-${name}" data-mac="${name}" aria-label="Add MAC address for ${name}">Add MAC</button>`;
+      ? `<button class="icon-btn" id="pcs-mac-${name}" data-mac="${name}" title="${t("Edit MAC address for {name}", { name })}" aria-label="${t("Edit MAC address for {name}", { name })}">${I.edit}</button>`
+      : `<button class="chip" id="pcs-mac-${name}" data-mac="${name}" aria-label="${t("Add MAC address for {name}", { name })}">${t("Add MAC")}</button>`;
     return option(p.name, dot + detail, actions);
   });
   const focus = pcsList.contains(document.activeElement) ? document.activeElement.id : "";
-  pcsList.innerHTML = option(null, "PC you used last") + rows.join("");
+  pcsList.innerHTML = option(null, t("PC you used last")) + rows.join("");
   if (focus) document.getElementById(focus)?.focus({preventScroll:true});
 }
 
@@ -2144,7 +2156,7 @@ async function requestPcs(path = "", body) {
   const savingMac = path.endsWith("/mac");
   if (path || !pcsData) {
     pcsStatus.classList.remove("negative");
-    pcsStatus.textContent = !path ? "Checking PCs…" : path.endsWith("/wake") ? "Sending wake request…" : "Saving…";
+    pcsStatus.textContent = !path ? t("Checking PCs…") : path.endsWith("/wake") ? t("Sending wake request…") : t("Saving…");
   }
   pcsList.inert = !!path;
   if (savingMac) $("#mac-error").textContent = "";
@@ -2154,10 +2166,10 @@ async function requestPcs(path = "", body) {
       method: path ? "POST" : "GET", body: JSON.stringify(body), signal: request.signal,
     });
     if (request.signal.aborted) return;
-    if (!Array.isArray(data?.pcs)) throw new Error("PC status unavailable.");
+    if (!Array.isArray(data?.pcs)) throw new Error(t("PC status unavailable."));
     pcsData = data;
     pcsStatus.classList.remove("negative");
-    pcsStatus.textContent = data.pcs.length ? "" : "No Windows PCs found.";
+    pcsStatus.textContent = data.pcs.length ? "" : t("No Windows PCs found.");
     if (savingMac) macDialog.close();
   } catch (err) {
     if (request.signal.aborted) return;
@@ -2209,7 +2221,7 @@ pcsList.onclick = e => {
   if (wake) return requestPcs(`/${encodeURIComponent(wake)}/wake`);
   macInput.value = pcsData.pcs.find(p => p.name === mac).mac || "";
   macInput.dataset.pc = mac;
-  $("#mac-form label").textContent = `MAC address for ${mac}`;
+  $("#mac-form label").textContent = t("MAC address for {name}", { name: mac });
   $("#mac-error").textContent = "";
   macDialog.showModal();
 };
@@ -2223,7 +2235,7 @@ $("#mac-form").onsubmit = e => {
 const COACH_KEY = "languageCoachId";
 const coachId = () => localStorage.getItem(COACH_KEY) || "";
 const fbOn = () => localStorage.getItem("englishFb") === "1";
-const coachState = () => fbOn() ? "On" : "Off";
+const coachState = () => fbOn() ? t("On") : t("Off");
 // Windows app: the coach runs on the Linux server, so only Linux sessions get feedback
 const chatCoach = (past, name) => (!windowsLocal || (past ? past.pc : onLinux(name))) && fbOn() && !past?.sub ? coachId() : null;
 const coachApi = (path) => pcApi(windowsLocal, path);
@@ -2241,7 +2253,7 @@ const coachTranslate = $("#coach-translate");
 const coachSaveErrors = $("#coach-save-errors");
 const coachDirectory = $("#coach-directory");
 const coachOptions = [...coachProvider.options].map((option) => ({ option, name: option.textContent }));
-const COACH_MODEL_DEFAULTS = { claude: "haiku", codex: "Codex CLI default", gemini: "gemini-3.8-flash" };
+const COACH_MODEL_DEFAULTS = { claude: "haiku", codex: t("Codex CLI default"), gemini: "gemini-3.8-flash" };
 const COACH_DIRECTORY_DEFAULT = "~/EnglishStudy";
 let coachRequest;
 let coachModels;
@@ -2249,13 +2261,13 @@ let previousCoachProvider;
 let savedCoachDirectory;
 
 function coachMenuItem() {
-  return { icon: I.text, label: `Language Coach · ${coachState()}`, desc: "English feedback settings", dialog: true, onClick: openCoach };
+  return { icon: I.text, label: t("Language Coach · {state}", { state: coachState() }), desc: t("English feedback settings"), dialog: true, onClick: openCoach };
 }
 
 function renderCoachState() {
   $("#desk-coach-status").textContent = coachState();
   $("#setup-coach-status").textContent = coachState();
-  coachSubmit.textContent = fbOn() ? "Save settings" : "Turn on";
+  coachSubmit.textContent = fbOn() ? t("Save settings") : t("Turn on");
   coachDisable.hidden = !fbOn();
 }
 
@@ -2291,7 +2303,7 @@ function setCoachStatus(message, warning = false) {
 function updateCoachFields() {
   const modelDefault = COACH_MODEL_DEFAULTS[coachProvider.value];
   coachModel.placeholder = modelDefault;
-  $("#coach-model-default").textContent = `Default model · ${modelDefault}`;
+  $("#coach-model-default").textContent = t("Default model · {name}", { name: modelDefault });
   $("#coach-folder").hidden = !coachSaveErrors.checked;
   coachSubmit.disabled = coachFields.disabled || coachProvider.selectedOptions[0].disabled;
 }
@@ -2307,7 +2319,7 @@ async function openCoach() {
   coachFields.disabled = true;
   coachFields.hidden = true;
   coachSubmit.disabled = true;
-  setCoachStatus("Loading coach settings…");
+  setCoachStatus(t("Loading coach settings…"));
   coachDialog.showModal();
   $(".coach-body").scrollTop = 0;
   try {
@@ -2324,7 +2336,7 @@ async function openCoach() {
     const { settings, providers } = result;
     for (const { option, name } of coachOptions) {
       option.disabled = !providers[option.value];
-      option.textContent = `${name}${option.disabled ? " (unavailable)" : ""}`;
+      option.textContent = `${name}${option.disabled ? t(" (unavailable)") : ""}`;
     }
     const available = coachOptions.find(({ option }) => !option.disabled);
     coachModels = { [settings.provider]: settings.model };
@@ -2340,14 +2352,14 @@ async function openCoach() {
     coachDirectory.value = savedCoachDirectory;
     coachFields.disabled = false;
     coachFields.hidden = false;
-    $("#coach-provider-help").textContent = providers.gemini ? "" : "Gemini requires GEMINI_API_KEY on the Domus host.";
-    if (!available) setCoachStatus("No coach providers are available on the Domus host.", true);
-    else if (recovered) setCoachStatus("Your saved settings are unavailable. Save a new configuration to resume feedback.", true);
-    else if (!providers[coachProvider.value]) setCoachStatus("Your saved provider is unavailable. Choose an available provider to update your settings.", true);
+    $("#coach-provider-help").textContent = providers.gemini ? "" : t("Gemini requires GEMINI_API_KEY on the Domus host.");
+    if (!available) setCoachStatus(t("No coach providers are available on the Domus host."), true);
+    else if (recovered) setCoachStatus(t("Your saved settings are unavailable. Save a new configuration to resume feedback."), true);
+    else if (!providers[coachProvider.value]) setCoachStatus(t("Your saved provider is unavailable. Choose an available provider to update your settings."), true);
     else setCoachStatus("");
     updateCoachFields();
   } catch (err) {
-    if (!signal.aborted) setCoachStatus(`Couldn’t load coach settings. ${err.message}`, true);
+    if (!signal.aborted) setCoachStatus(t("Couldn’t load coach settings. {reason}", { reason: err.message }), true);
   }
 }
 
@@ -2386,7 +2398,7 @@ coachForm.addEventListener("submit", async (e) => {
   };
   coachFields.disabled = true;
   coachSubmit.disabled = true;
-  setCoachStatus("Saving coach settings…");
+  setCoachStatus(t("Saving coach settings…"));
   try {
     const { id } = await api(coachApi("/api/coach"), { method: "POST", body: JSON.stringify(settings), signal });
     if (signal.aborted || !coachDialog.open) return;
@@ -2394,7 +2406,7 @@ coachForm.addEventListener("submit", async (e) => {
     setFb(true);
     coachDialog.close();
   } catch (err) {
-    if (!signal.aborted) setCoachStatus(`Couldn’t save coach settings. ${err.message}`, true);
+    if (!signal.aborted) setCoachStatus(t("Couldn’t save coach settings. {reason}", { reason: err.message }), true);
   } finally {
     if (!signal.aborted && coachDialog.open) {
       coachFields.disabled = false;
@@ -2407,17 +2419,20 @@ window.addEventListener("storage", (e) => {
 });
 
 function fbHTML(fb, key, open) {
-  if (fb.pending) return `<div class="fb">Checking English…</div>`;
-  if (fb.error) return `<div class="fb">Feedback unavailable</div>`;
-  const line = fb.translated ? "🌐 " + esc(fb.summary) : fb.ok ? "Looks good ✓" : "✎ " + esc(fb.summary);
-  const warning = fb.reportError ? '<div class="fb fb-warning">Couldn’t save this correction to your study folder.</div>' : "";
+  if (fb.pending) return `<div class="fb">${t("Checking English…")}</div>`;
+  if (fb.error) return `<div class="fb">${t("Feedback unavailable")}</div>`;
+  const line = fb.translated ? "🌐 " + esc(fb.summary) : fb.ok ? t("Looks good ✓") : "✎ " + esc(fb.summary);
+  const warning = fb.reportError ? `<div class="fb fb-warning">${t("Couldn’t save this correction to your study folder.")}</div>` : "";
   if (!fb.details) return `<div class="fb">${line}</div>${warning}`;
-  return `<details class="fb" data-key="${esc(key)}"${open.has(key) ? " open" : ""}><summary>${line} <span class="fb-more">Details</span></summary><div class="md">${md(fb.details)}</div></details>${warning}`;
+  return `<details class="fb" data-key="${esc(key)}"${open.has(key) ? " open" : ""}><summary>${line} <span class="fb-more">${t("Details")}</span></summary><div class="md">${md(fb.details)}</div></details>${warning}`;
 }
 
 function toolRow(t) {
   return `<div class="tool${t.error ? " err" : ""}"><b>${esc(t.name)}</b> ${esc(t.text)}</div>`;
 }
+
+// the only chat notes the server words itself; every other note is the agent's or the user's text
+const SERVER_NOTES = { "Context compacted": t("Context compacted"), "Background task finished": t("Background task finished") };
 
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;
 
@@ -2428,7 +2443,7 @@ const M = new Sess(
     input: () => { if (state.view === "reader") setTimeout(() => loadReader(), 250); },
     chatLoaded: () => { $("#reader-bottom").hidden = atBottom(M.el.chat); },
     view: (v) => setView(v),
-    ended: (name) => { toast(`Session “${name}” has ended`, "cautionary"); goHome(); },
+    ended: (name) => { toast(t("Session “{name}” has ended", { name }), "cautionary"); goHome(); },
     openSub: (b) => openSubView(b),
   },
 );
@@ -2445,10 +2460,10 @@ const subPast = (b) => ({ agent: b.agent, id: b.id, title: b.title, cwd: "", sub
 function renderSubHead() {
   const b = SUBV.subInfo || {}, p = SUBV.past, sub = !p || p.sub;
   $("#btn-sub-continue").hidden = sub || !!p.host; // Windows: resume there with `wm claude --resume <id>`
-  $("#sub-title").textContent = sub ? b.title || "Subagent" : p.title || "Past conversation";
+  $("#sub-title").textContent = sub ? b.title || t("Subagent") : p.title || t("Past conversation");
   $("#sub-profile").innerHTML = profileBadge(p);
-  $("#sub-meta").textContent = sub ? [b.running ? "Running" : "Done", subModel(b), "read-only"].filter(Boolean).join(" · ")
-    : [AGENT_NAMES[p.agent], "Past conversation", "read-only"].filter(Boolean).join(" · ");
+  $("#sub-meta").textContent = sub ? [b.running ? t("Running") : t("Done"), subModel(b), t("read-only")].filter(Boolean).join(" · ")
+    : [AGENT_NAMES[p.agent], t("Past conversation"), t("read-only")].filter(Boolean).join(" · ");
 }
 // b: a subagent bubble; past: a past conversation {agent,id,title,cwd} instead
 function openSubView(b, past = subPast(b)) {
@@ -2503,7 +2518,7 @@ $("#keybar").addEventListener("click", (e) => {
     held = false;
     holdTimer = setTimeout(() => {
       held = true;
-      if (compose.value) { M.sendCompose(false); toast("Inserted without sending"); }
+      if (compose.value) { M.sendCompose(false); toast(t("Inserted without sending")); }
     }, 500);
   });
   const cancel = () => clearTimeout(holdTimer);
@@ -2562,19 +2577,19 @@ $("#btn-term-more").addEventListener("click", () => {
     items: [
       tokenMenuItem(name),
       {
-        icon: I.text, label: "Screen text", desc: "Select and copy what's on screen",
+        icon: I.text, label: t("Screen text"), desc: t("Select and copy what's on screen"),
         onClick: () => {
           const text = screenText();
           menu({
-            title: "Screen text",
+            title: t("Screen text"),
             bodyHTML: `<pre style="font-family:var(--mono);font-size:12px;line-height:16px;white-space:pre-wrap;word-break:break-all;user-select:text;-webkit-user-select:text;background:var(--surface-tertiary);border-radius:12px;padding:12px;margin:0 0 8px">${esc(text)}</pre>`,
             actions: [
-              { label: "Close" },
+              { label: t("Close") },
               {
-                label: "Copy all", cls: "solid primary",
+                label: t("Copy all"), cls: "solid primary",
                 onClick: async () => {
-                  try { await navigator.clipboard.writeText(text); toast("Copied", "positive"); closeSheet(); }
-                  catch { toast("Clipboard needs HTTPS. Select the text instead.", "cautionary"); }
+                  try { await navigator.clipboard.writeText(text); toast(t("Copied"), "positive"); closeSheet(); }
+                  catch { toast(t("Clipboard needs HTTPS. Select the text instead."), "cautionary"); }
                 },
               },
             ],
@@ -2584,8 +2599,9 @@ $("#btn-term-more").addEventListener("click", () => {
       ...awayMenuItem(name),
       ...pcsMenuItems(),
       ...(windowsLocal && !onLinux(name) ? [] : [coachMenuItem()]),
-      { icon: I.text, label: `Theme: ${THEME_NAMES[themePref()]}`, desc: "System → Light → Dark", onClick: cycleTheme },
-      { icon: I.trash, label: "End session", negative: true, onClick: () => confirmKill(name) },
+      { icon: I.text, label: t("Theme: {name}", { name: THEME_NAMES[themePref()] }), desc: t("System → Light → Dark"), onClick: cycleTheme },
+      { icon: I.globe, label: t("Language · 언어"), desc: LANG_NAMES[langPref()], dialog: true, onClick: openLanguage },
+      { icon: I.trash, label: t("End session"), negative: true, onClick: () => confirmKill(name) },
     ],
   });
 });
@@ -2715,7 +2731,7 @@ const readerAtBottom = () => reader.scrollHeight - reader.scrollTop - reader.cli
 function renderReader(stick) {
   const top = reader.scrollTop;
   // Claude's fullscreen UI uses the alternate screen: tmux keeps no scrollback for it
-  const note = readerCapture.alt ? `<div class="reader-note">Fullscreen app: only the current screen is available here. <button data-view="chat">Older messages → Chat</button></div>` : "";
+  const note = readerCapture.alt ? `<div class="reader-note">${t("Fullscreen app: only the current screen is available here.")} <button data-view="chat">${t("Older messages → Chat")}</button></div>` : "";
   reader.innerHTML = note + ansiToHtml(readerCapture.text);
   reader.scrollTop = stick ? reader.scrollHeight : top;
   if (state.reader) $("#reader-bottom").hidden = readerAtBottom();
@@ -2739,9 +2755,9 @@ async function loadReader(force) {
 }
 
 const VIEWS = {
-  term: { label: "Terminal", desc: "Live terminal (swipe scrolls tmux history)", icon: () => I.terminal },
-  reader: { label: "Reader", desc: "Screen + scrollback as text, native scroll", icon: () => I.text },
-  chat: { label: "Chat", desc: "Claude's conversation as bubbles", icon: () => I.chat },
+  term: { label: t("Terminal"), desc: t("Live terminal (swipe scrolls tmux history)"), icon: () => I.terminal },
+  reader: { label: t("Reader"), desc: t("Screen + scrollback as text, native scroll"), icon: () => I.text },
+  chat: { label: t("Chat"), desc: t("Claude's conversation as bubbles"), icon: () => I.chat },
 };
 
 function setView(view) {
@@ -2756,7 +2772,7 @@ function setView(view) {
   reader.style.fontSize = `${state.fontSize}px`;
   chat.style.fontSize = `${Math.max(13, state.fontSize + 3)}px`;
   setIcon("#btn-view", VIEWS[view].icon());
-  $("#btn-view").setAttribute("aria-label", `View: ${VIEWS[view].label}`);
+  $("#btn-view").setAttribute("aria-label", t("View: {name}", { name: VIEWS[view].label }));
   $("#reader-bottom").hidden = true;
   if (view !== "term") M.exitScroll();
   if (view === "reader") { readerHash = ""; loadReader(true); }
@@ -2768,7 +2784,7 @@ reader.addEventListener("click", (e) => { const b = e.target.closest("[data-view
 $("#btn-view").addEventListener("click", () => {
   buzz();
   menu({
-    title: "View",
+    title: t("View"),
     items: Object.entries(VIEWS).map(([id, v]) => ({
       icon: v.icon(), label: v.label + (id === state.view ? " ✓" : ""), desc: v.desc, onClick: () => setView(id),
     })),
@@ -2801,8 +2817,8 @@ async function openProjectFile(href) {
     const local = share ? `//${host}/home/${homePath}` : path;
     const items = [];
     if (/\.pdf$/i.test(path) && (native || share)) {
-      items.push({icon:I.open, label:"Open in SumatraPDF",
-        desc:native ? "On this PC" : lx && windowsLocal ? "Over the Windows share" : "Requires the Domus PDF handler on this PC",
+      items.push({icon:I.open, label:t("Open in SumatraPDF"),
+        desc:native ? t("On this PC") : lx && windowsLocal ? t("Over the Windows share") : t("Requires the Domus PDF handler on this PC"),
         onClick:async () => {
           if (lx && windowsLocal) {
             try { await api("/api/chat-file/sumatra?" + new URLSearchParams({path:homePath, share:host}), {method:"POST"}); }
@@ -2824,16 +2840,16 @@ async function openProjectFile(href) {
       const url = native || share || /^(localhost|127\.|.*\.localhost$)/i.test(host)
         ? "vscode://file" + (local.startsWith("/") ? "" : "/") + encoded
         : `vscode://vscode-remote/ssh-remote+${host}${encoded}`;
-      items.push({icon:I.open, label:"Open in VS Code", desc:share ? "Windows home share" :
-        url.startsWith("vscode://file") ? "Local file" : "Requires Remote - SSH",
+      items.push({icon:I.open, label:t("Open in VS Code"), desc:share ? t("Windows home share") :
+        url.startsWith("vscode://file") ? t("Local file") : t("Requires Remote - SSH"),
         onClick:() => { location.href = url; }});
     }
-    items.push({icon:I.text, label:"View in browser", onClick:() => window.open(href, "_blank", "noopener,noreferrer")});
-    items.push({icon:I.folder, label:"Copy file path", onClick:async () => {
-      try { await navigator.clipboard.writeText(windows ? local.replaceAll("/", "\\") : local); toast("Path copied"); }
-      catch { toast("Could not copy path", "negative"); }
+    items.push({icon:I.text, label:t("View in browser"), onClick:() => window.open(href, "_blank", "noopener,noreferrer")});
+    items.push({icon:I.folder, label:t("Copy file path"), onClick:async () => {
+      try { await navigator.clipboard.writeText(windows ? local.replaceAll("/", "\\") : local); toast(t("Path copied")); }
+      catch { toast(t("Could not copy path"), "negative"); }
     }});
-    menu({title:path.split("/").pop(), desc:local, items, actions:[{label:"Cancel"}]});
+    menu({title:path.split("/").pop(), desc:local, items, actions:[{label:t("Cancel")}]});
   } catch (err) { toast(err.message, "negative"); }
 }
 
@@ -2857,8 +2873,8 @@ function chatLink(label, value, scope) {
   }
   const image = /\.(?:png|jpe?g|gif|webp|avif)(?:[?#]|$)/i.test(raw);
   const preview = image && !web ? `<img class="chat-image" loading="lazy" alt="${label}" src="${esc(href)}">` : "";
-  const load = image && web ? ` <button class="chip" data-preview="${esc(href)}">Load image</button>` : "";
-  return `<a${!web && !image ? " data-project-file" : ""} href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label || "Image"}${preview}</a>${load}`;
+  const load = image && web ? ` <button class="chip" data-preview="${esc(href)}">${t("Load image")}</button>` : "";
+  return `<a${!web && !image ? " data-project-file" : ""} href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label || t("Image")}${preview}</a>${load}`;
 }
 
 function inline(t, scope, format = true) {
@@ -2960,41 +2976,41 @@ function typeset(src, math) {
 // Keys per the Claude Code docs (interactive mode / keybindings). Arrays = separate
 // keystrokes sent with a short pause, so a lone Esc isn't read as an Alt prefix.
 const SHORTCUTS = [
-  ["Prompt", [
-    ["Accept suggestion", "→", "Fill in Claude's greyed-out suggested prompt", ["\x1b[C"]],
-    ["Accept suggestion & send", "→ ⏎", "Take the suggestion and submit it", ["\x1b[C", "\r"]],
-    ["Send now (steer)", "^X ^S", "Deliver queued messages without waiting for the current step", ["\x18\x13"]],
-    ["Newline", "^J", "Line break without sending", ["\n"]],
-    ["Undo edit", "^_", "Undo the last input change", ["\x1f"]],
-    ["History search", "^R", "Search earlier prompts", ["\x12"]],
+  [t("Prompt"), [
+    [t("Accept suggestion"), "→", t("Fill in Claude's greyed-out suggested prompt"), ["\x1b[C"]],
+    [t("Accept suggestion & send"), "→ ⏎", t("Take the suggestion and submit it"), ["\x1b[C", "\r"]],
+    [t("Send now (steer)"), "^X ^S", t("Deliver queued messages without waiting for the current step"), ["\x18\x13"]],
+    [t("Newline"), "^J", t("Line break without sending"), ["\n"]],
+    [t("Undo edit"), "^_", t("Undo the last input change"), ["\x1f"]],
+    [t("History search"), "^R", t("Search earlier prompts"), ["\x12"]],
   ]],
-  ["Control", [
-    ["Stop", "Esc", "Stop Claude; keeps work so far, then sends queued messages", ["\x1b"]],
-    ["Rewind / clear input", "Esc Esc", "Empty input: rewind menu. With text: clears it", ["\x1b", "\x1b"]],
-    ["Background task", "^B ^B", "Move a running command or agent to the background", ["\x02\x02"]],
-    ["Interrupt", "^C", "Cancel the current operation", ["\x03"]],
+  [t("Control"), [
+    [t("Stop"), "Esc", t("Stop Claude; keeps work so far, then sends queued messages"), ["\x1b"]],
+    [t("Rewind / clear input"), "Esc Esc", t("Empty input: rewind menu. With text: clears it"), ["\x1b", "\x1b"]],
+    [t("Background task"), "^B ^B", t("Move a running command or agent to the background"), ["\x02\x02"]],
+    [t("Interrupt"), "^C", t("Cancel the current operation"), ["\x03"]],
   ]],
-  ["Mode", [
-    ["Permission mode", "⇧Tab", "Cycle default / accept edits / plan / auto. On a prompt: allow for session", ["\x1b[Z"]],
-    ["Switch model", "⌥P", "Open the model picker", ["\x1bp"]],
-    ["Toggle thinking", "⌥T", "Extended thinking on/off", ["\x1bt"]],
-    ["Toggle fast mode", "⌥O", "Fast mode on/off", ["\x1bo"]],
+  [t("Mode"), [
+    [t("Permission mode"), "⇧Tab", t("Cycle default / accept edits / plan / auto. On a prompt: allow for session"), ["\x1b[Z"]],
+    [t("Switch model"), "⌥P", t("Open the model picker"), ["\x1bp"]],
+    [t("Toggle thinking"), "⌥T", t("Extended thinking on/off"), ["\x1bt"]],
+    [t("Toggle fast mode"), "⌥O", t("Fast mode on/off"), ["\x1bo"]],
   ]],
-  ["View", [
-    ["Transcript", "", "Your messages and agent replies", () => {
+  [t("View"), [
+    [t("Transcript"), "", t("Your messages and agent replies"), () => {
       if (M.mode !== "term") setView("term");
       if (M.historyView) return M.exitScroll();
       M.scrolled = true;
       M.showTranscript();
     }],
-    ["To-do list", "^T", "Show or hide Claude's task list", ["\x14"]],
-    ["Help", "?", "Shortcut help (on an empty prompt)", ["?"]],
-    ["Redraw", "^L", "Redraw the screen", ["\x0c"]],
+    [t("To-do list"), "^T", t("Show or hide Claude's task list"), ["\x14"]],
+    [t("Help"), "?", t("Shortcut help (on an empty prompt)"), ["?"]],
+    [t("Redraw"), "^L", t("Redraw the screen"), ["\x0c"]],
   ]],
-  ["Commands", [
-    ["/compact", "", "Summarize the conversation to free context", ["/compact", "\r"]],
-    ["/context", "", "Show what's using the context window", ["/context", "\r"]],
-    ["/usage", "", "Plan usage limits", ["/usage", "\r"]],
+  [t("Commands"), [
+    ["/compact", "", t("Summarize the conversation to free context"), ["/compact", "\r"]],
+    ["/context", "", t("Show what's using the context window"), ["/context", "\r"]],
+    ["/usage", "", t("Plan usage limits"), ["/usage", "\r"]],
   ]],
 ];
 
@@ -3009,7 +3025,7 @@ function openShortcuts() {
     flat.push(seq);
     return `<button class="cell pressable" data-sc="${n++}"><div class="body"><div class="label"><span>${esc(label)}</span></div><div class="desc">${esc(desc)}</div></div>${keys ? `<kbd>${esc(keys)}</kbd>` : ""}</button>`;
   }).join("")}`).join("");
-  menu({ title: "Shortcuts", bodyHTML: body });
+  menu({ title: t("Shortcuts"), bodyHTML: body });
   $("#menu-body").onclick = (e) => {
     const b = e.target.closest("[data-sc]");
     if (!b) return;
@@ -3052,17 +3068,17 @@ async function loadFiles(quiet) {
     renderFiles(data.entries);
   } catch (err) {
     if (quiet) return;
-    $("#files").innerHTML = `<div class="list"><div class="empty"><div class="t-headline2">Can't open this folder</div><div class="t-body2"></div></div></div>`;
+    $("#files").innerHTML = `<div class="list"><div class="empty"><div class="t-headline2">${t("Can't open this folder")}</div><div class="t-body2"></div></div></div>`;
     $("#files .t-body2").textContent = err.message;
   }
 }
 
 function renderFiles(entries) {
   const path = files.path;
-  $("#files-title").textContent = path ? path.split("/").pop() : "Files";
+  $("#files-title").textContent = path ? path.split("/").pop() : t("Files");
   $("#files-sub").textContent = path ? `${files.root}/${path}` : files.root;
   if (!entries.length) {
-    $("#files").innerHTML = `<div class="list"><div class="empty"><div class="t-headline2">Empty folder</div><div class="t-body2">Files saved to ${esc(files.root)} show up here.</div></div></div>`;
+    $("#files").innerHTML = `<div class="list"><div class="empty"><div class="t-headline2">${t("Empty folder")}</div><div class="t-body2">${t("Files saved to {folder} show up here.", { folder: esc(files.root) })}</div></div></div>`;
     return;
   }
   const now = Date.now() / 1000;
@@ -3071,7 +3087,7 @@ function renderFiles(entries) {
     const fresh = !e.dir && now - e.mtime < 900;
     const [cls, icon] = e.dir ? ["", I.folder] : fileIcon(e.name);
     const desc = (e.dir ? [ago(e.mtime)] : [size(e.size), ago(e.mtime)]).join(" · ");
-    const label = `<div class="label"><span>${esc(e.name)}</span>${fresh ? '<span class="badge new">New</span>' : ""}</div>`;
+    const label = `<div class="label"><span>${esc(e.name)}</span>${fresh ? `<span class="badge new">${t("New")}</span>` : ""}</div>`;
     const inner = `<div class="lead ${cls}">${icon}</div><div class="body">${label}<div class="desc">${esc(desc)}</div></div>`;
     return e.dir
       ? `<a class="cell pressable" href="#/f/${encPath(rel)}">${inner}<span class="trail">${I.chevronR}</span></a>`
@@ -3083,7 +3099,7 @@ $("#files").addEventListener("click", (e) => {
   const a = e.target.closest("a[data-file]");
   if (!a) return;
   buzz();
-  toast(`Downloading ${a.getAttribute("download")}`, "normal", 2000);
+  toast(t("Downloading {name}", { name: a.getAttribute("download") }), "normal", 2000);
 });
 
 $("#btn-files").addEventListener("click", () => { location.hash = "#/f"; });
@@ -3101,14 +3117,14 @@ $("#files-input").addEventListener("change", async (e) => {
   const where = files.path ? `${files.root}/${files.path}` : files.root;
   for (const [i, f] of list.entries()) {
     try {
-      await uploadShared(f, (pct) => toast(`${list.length > 1 ? `${i + 1}/${list.length} · ` : ""}Uploading ${f.name} · ${pct}%`, "normal", 60000));
+      await uploadShared(f, (pct) => toast(`${list.length > 1 ? `${i + 1}/${list.length} · ` : ""}${t("Uploading {name} · {pct}%", { name: f.name, pct })}`, "normal", 60000));
     } catch (err) {
       toast(err.message, "negative", 4000);
       loadFiles(true);
       return;
     }
   }
-  toast(list.length > 1 ? `${list.length} files uploaded to ${where}` : `Uploaded to ${where}`, "positive");
+  toast(list.length > 1 ? t("{n} files uploaded to {folder}", { n: list.length, folder: where }) : t("Uploaded to {folder}", { folder: where }), "positive");
   loadFiles(false);
 });
 
@@ -3129,9 +3145,9 @@ function uploadShared(file, onProgress) {
       let data = null;
       try { data = JSON.parse(xhr.responseText); } catch { /* not json */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-      else reject(new Error((data && data.detail) || `Upload failed (${xhr.status})`));
+      else reject(new Error((data && tError(data.detail)) || t("Upload failed ({status})", { status: xhr.status })));
     };
-    xhr.onerror = () => reject(new Error("Upload failed: connection lost"));
+    xhr.onerror = () => reject(new Error(t("Upload failed: connection lost")));
     xhr.send(fd);
   });
 }
@@ -3181,7 +3197,7 @@ async function showTerm(name) {
     state.pendingShare = null;
     if (text) M.insertAtCursor(text + " ");
     paths.forEach((p) => M.insertAtCursor(p + " "));
-    if (paths.length) toast(`${paths.length} shared file${paths.length > 1 ? "s" : ""} added to your message`, "positive");
+    if (paths.length) toast(paths.length > 1 ? t("{n} shared files added to your message", { n: paths.length }) : t("1 shared file added to your message"), "positive");
   }
   readerCapture = null;
   reader.innerHTML = "";
@@ -3244,19 +3260,19 @@ async function pickSessionForShare() {
   await loadSessions();
   const n = state.pendingShare.paths.length;
   if (!state.sessions.length) {
-    toast("Create a session first. The shared file is waiting.", "cautionary", 4000);
+    toast(t("Create a session first. The shared file is waiting."), "cautionary", 4000);
     openNewSession();
     return;
   }
   menu({
-    title: "Send to which session?",
-    desc: n ? `${n} file${n > 1 ? "s" : ""} saved` : "",
+    title: t("Send to which session?"),
+    desc: n > 1 ? t("{n} files saved", { n }) : n ? t("1 file saved") : "",
     items: state.sessions.map((s) => ({
       icon: s.command === "claude" ? I.sparkle : I.terminal,
       label: s.name, desc: `${s.path} · ${s.command}`,
       onClick: () => openSession(s.name),
     })),
-    actions: [{ label: "Cancel", onClick: () => { state.pendingShare = null; closeSheet(); } }],
+    actions: [{ label: t("Cancel"), onClick: () => { state.pendingShare = null; closeSheet(); } }],
   });
 }
 
@@ -3320,44 +3336,44 @@ function buildDesk() {
   try { saved = JSON.parse(localStorage.getItem(DESK_KEY) || "{}") || {}; } catch { /* reset */ }
   desk.preset = PRESETS.includes(saved.preset) ? saved.preset : 1;
   desk.focused = Math.min(Math.max(0, +saved.focused || 0), desk.preset - 1);
-  $("#desk-new").innerHTML = I.plus + "<span>New session</span>";
+  $("#desk-new").innerHTML = I.plus + `<span>${t("New session")}</span>`;
   setIcon("#desk-refresh", I.refresh);
   for (let i = 0; i < 4; i++) {
     const root = document.createElement("section");
     root.className = "pane";
-    root.setAttribute("aria-label", `Pane ${i + 1}`);
+    root.setAttribute("aria-label", t("Pane {n}", { n: i + 1 }));
     root.innerHTML = `
       <header class="pane-head">
         <div class="pane-stack" hidden>
           <button type="button" data-back>${I.back}</button>
-          <button type="button" data-stack aria-haspopup="dialog" aria-label="Session stack for pane ${i + 1}"><span></span></button>
+          <button type="button" data-stack aria-haspopup="dialog" aria-label="${t("Session stack for pane {n}", { n: i + 1 })}"><span></span></button>
         </div>
         <div class="pane-info">
-          <div class="pane-title"><span class="pane-name"></span><button type="button" class="icon-btn" data-rename aria-label="Rename" title="Rename">${I.edit}</button><span class="pane-tags"></span></div>
-          <button type="button" class="tokens t-caption1" aria-haspopup="dialog" aria-label="Token report"></button>
+          <div class="pane-title"><span class="pane-name"></span><button type="button" class="icon-btn" data-rename aria-label="${t("Rename")}" title="${t("Rename")}">${I.edit}</button><span class="pane-tags"></span></div>
+          <button type="button" class="tokens t-caption1" aria-haspopup="dialog" aria-label="${t("Token report")}"></button>
         </div>
         <div class="pane-actions">
-          <select class="sel pane-model" aria-label="Model of pane ${i + 1}" title="Model for this session only" hidden></select>
-          <select class="sel pane-effort" aria-label="Effort of pane ${i + 1}" title="Effort for this session only" hidden></select>
-          <button type="button" class="btn sm solid primary" data-continue hidden>Continue</button>
-          <div class="seg" role="group" aria-label="View of pane ${i + 1}">
-            <button type="button" data-mode="chat" title="Alt+T">Chat</button><button type="button" data-mode="term" title="Alt+T">Terminal</button>
+          <select class="sel pane-model" aria-label="${t("Model of pane {n}", { n: i + 1 })}" title="${t("Model for this session only")}" hidden></select>
+          <select class="sel pane-effort" aria-label="${t("Effort of pane {n}", { n: i + 1 })}" title="${t("Effort for this session only")}" hidden></select>
+          <button type="button" class="btn sm solid primary" data-continue hidden>${t("Continue")}</button>
+          <div class="seg" role="group" aria-label="${t("View of pane {n}", { n: i + 1 })}">
+            <button type="button" data-mode="chat" title="Alt+T">${t("Chat")}</button><button type="button" data-mode="term" title="Alt+T">${t("Terminal")}</button>
           </div>
-          <button type="button" class="icon-btn" data-pop aria-label="Pop out pane ${i + 1}" title="Open in a new window">${I.popout}</button>
-          <button type="button" class="icon-btn" data-x aria-label="Close pane ${i + 1}" title="Close pane (the session keeps running)">${I.close}</button>
+          <button type="button" class="icon-btn" data-pop aria-label="${t("Pop out pane {n}", { n: i + 1 })}" title="${t("Open in a new window")}">${I.popout}</button>
+          <button type="button" class="icon-btn" data-x aria-label="${t("Close pane {n}", { n: i + 1 })}" title="${t("Close pane (the session keeps running)")}">${I.close}</button>
         </div>
       </header>
       <div class="pane-body">
         <div class="pane-term" hidden></div>
         <div class="chat" hidden><div class="subs" hidden></div><div class="chat-list"></div><div class="chat-foot"></div></div>
-        <div class="pane-empty empty"><div class="t-headline2">Empty pane</div><div class="t-body2">Pick a session on the left, or drag one here.</div></div>
+        <div class="pane-empty empty"><div class="t-headline2">${t("Empty pane")}</div><div class="t-body2">${t("Pick a session on the left, or drag one here.")}</div></div>
         <button type="button" class="term-status"><span class="dot"></span><span></span></button>
       </div>
       <div class="up-chips" hidden></div>
       <div class="cache-note t-caption1"></div>
       <div class="composer">
-        <div class="field-dark"><textarea rows="1" placeholder="Message · Enter sends, Shift+Enter newline" autocomplete="off" aria-label="Message for pane ${i + 1}"></textarea></div>
-        <button type="button" class="icon-btn solid" data-go aria-label="Send">${I.send}</button>
+        <div class="field-dark"><textarea rows="1" placeholder="${t("Message · Enter sends, Shift+Enter newline")}" autocomplete="off" aria-label="${t("Message for pane {n}", { n: i + 1 })}"></textarea></div>
+        <button type="button" class="icon-btn solid" data-go aria-label="${t("Send")}">${I.send}</button>
       </div>`;
     const q = (s) => $(s, root);
     const p = { i, root, slot: i, stack: [] };
@@ -3365,7 +3381,7 @@ function buildDesk() {
       { term: q(".pane-term"), chat: q(".chat"), list: q(".chat-list"), foot: q(".chat-foot"), compose: q("textarea"), status: q(".term-status"), chips: q(".up-chips") },
       {
         view: () => setPaneMode(p, "term"), // "See options" on an approval prompt
-        ended: (name) => { toast(`Session “${name}” has ended`, "cautionary"); assignPane(p, null); },
+        ended: (name) => { toast(t("Session “{name}” has ended", { name }), "cautionary"); assignPane(p, null); },
         chatLoaded: () => { if (p.s.past?.sub) renderPaneHead(p); },
         openSub: (b) => openSub(b, p),
       },
@@ -3414,7 +3430,7 @@ function buildDesk() {
         if (b && ["claude", "codex"].includes(b.agent) && SUB_ID_RE.test(b.id || "")) { assignPane(p, null, "chat", { ...subPast(b), info: b }); focusPane(i); }
       }
       else if (p.s.name) { focusPane(i); p.s.uploadFiles(e.dataTransfer.files); }
-      else toast("Open a session in this pane first", "cautionary");
+      else toast(t("Open a session in this pane first"), "cautionary");
     });
     $("#desk-grid").appendChild(root);
     desk.panes.push(p);
@@ -3477,7 +3493,7 @@ function popWindow(entry) {
   const win = Date.now().toString(36);
   localStorage.setItem(`desk:${win}`, JSON.stringify({ preset: 1, focused: 0, panes: [entry] }));
   if (window.open(`${location.pathname}?win=${win}`, `mcc-${win}`, "popup,width=1100,height=800")) return true;
-  toast("The browser blocked the new window", "cautionary");
+  toast(t("The browser blocked the new window"), "cautionary");
   return false;
 }
 
@@ -3499,17 +3515,17 @@ function openStack(p, anchor) {
   menu.className = "stack-menu";
   menu.popover = "auto";
   menu.setAttribute("role", "dialog");
-  menu.setAttribute("aria-label", "Previous sessions");
-  menu.innerHTML = `<header><strong>Previous sessions</strong>
-    <button class="icon-btn" aria-label="Close stack menu">${I.close}</button></header>
-    <div class="stack-list"></div><footer><small>Drag to another pane or click to switch.</small></footer>`;
+  menu.setAttribute("aria-label", t("Previous sessions"));
+  menu.innerHTML = `<header><strong>${t("Previous sessions")}</strong>
+    <button class="icon-btn" aria-label="${t("Close stack menu")}">${I.close}</button></header>
+    <div class="stack-list"></div><footer><small>${t("Drag to another pane or click to switch.")}</small></footer>`;
   $("header button", menu).onclick = () => menu.hidePopover();
   for (const [i, entry] of p.stack.entries()) {
     const row = document.createElement("div");
     const label = esc(entryLabel(entry));
     row.innerHTML = `<button draggable="true" data-recall="${i}" title="${label}">
-      <span class="grip" aria-hidden="true">⠿</span><span>${label}</span><small>${entry.mode === "term" ? "Terminal" : "Chat"}</small>
-      </button><button class="icon-btn" aria-label="Remove ${label} from stack" title="Remove from stack (session keeps running)">${I.close}</button>`;
+      <span class="grip" aria-hidden="true">⠿</span><span>${label}</span><small>${entry.mode === "term" ? t("Terminal") : t("Chat")}</small>
+      </button><button class="icon-btn" aria-label="${t("Remove {name} from stack", { name: label })}" title="${t("Remove from stack (session keeps running)")}">${I.close}</button>`;
     const item = $("[data-recall]", row);
     item.onclick = () => { menu.hidePopover(); recallPane(p, p.stack.indexOf(entry)); };
     item.ondragstart = e => {
@@ -3741,23 +3757,23 @@ function renderPaneHead(p) {
   const stack = $(".pane-stack", p.root);
   stack.hidden = !p.stack.length;
   const close = $("[data-x]", p.root);
-  close.title = p.stack.length ? "Close and show previous session" : "Close pane (the session keeps running)";
+  close.title = p.stack.length ? t("Close and show previous session") : t("Close pane (the session keeps running)");
   if (p.stack.length) {
     const previous = entryLabel(p.stack[0]);
     const back = $("[data-back]", stack);
-    back.title = `Previous · ${previous} (Alt+Backquote)`;
-    back.setAttribute("aria-label", `Back to ${previous}`);
-    $("[data-stack]", stack).title = "Switch, drag or remove previous sessions";
+    back.title = t("Previous · {name} (Alt+Backquote)", { name: previous });
+    back.setAttribute("aria-label", t("Back to {name}", { name: previous }));
+    $("[data-stack]", stack).title = t("Switch, drag or remove previous sessions");
     $("span", stack).textContent = p.stack.length + 1;
   }
   const name = p.s.name, past = p.s.past, s = sessionInfo(name), agent = past ? past.agent : agentOf(s);
-  $(".pane-name", p.root).textContent = name || (past && (past.title || "Past conversation")) || `Pane ${p.i + 1}`;
-  $(".pane-name", p.root).title = past ? (past.sub ? `${past.title} · subagent, read-only` : `${past.title} · ${past.cwd}`) : name || "";
+  $(".pane-name", p.root).textContent = name || (past && (past.title || t("Past conversation"))) || t("Pane {n}", { n: p.i + 1 });
+  $(".pane-name", p.root).title = past ? (past.sub ? `${past.title} · ${t("subagent, read-only")}` : `${past.title} · ${past.cwd}`) : name || "";
   $("[data-rename]", p.root).hidden = !(name || past) || !!past?.sub || !!s?.host;
-  $("[data-rename]", p.root).setAttribute("aria-label", name ? `Rename session ${name}` : "Rename this conversation");
+  $("[data-rename]", p.root).setAttribute("aria-label", name ? t("Rename session {name}", { name }) : t("Rename this conversation"));
   const cont = $("[data-continue]", p.root);
   cont.hidden = !past || !!past.sub || !!past.host; // Windows: resume there with `wm claude --resume <id>`
-  if (past) cont.title = `Resume this conversation in a new session in ${past.cwd}${{ claude: " (default Claude account)", codex: " (codex resume)", gemini: " (agy --conversation)" }[past.agent] || ""}`;
+  if (past) cont.title = t("Resume this conversation in a new session in {folder}", { folder: past.cwd }) + `${{ claude: ` (${t("default Claude account")})`, codex: " (codex resume)", gemini: " (agy --conversation)" }[past.agent] || ""}`;
   const live = name && !past && s;
   renderTokens($(".tokens", p.root), live?.tokens);
   renderCache($(".cache-note", p.root), live?.tokens);
@@ -3771,8 +3787,8 @@ function renderPaneHead(p) {
   const info = past?.sub && p.s.subInfo, sm = info ? subModel(info) : "";
   const tags = agentIcon(agent) + winBadge(past || s) + profileBadge(past || s) + (live && agent === "gemini" && (s.model || s.effort) ? `<span class="badge neutral">${esc([s.model, s.effort].filter(Boolean).join(" · "))}</span>` : "") +
     (past?.sub ? (sm ? `<span class="badge neutral">${esc(sm)}</span>` : "") +
-      (info ? statusBadge({ state: info.running ? "running" : "done" }) : '<span class="badge neutral">subagent</span>')
-    : past ? '<span class="badge neutral">past · read-only</span>' : statusBadge(agent && agent !== "shell" && s.status));
+      (info ? statusBadge({ state: info.running ? "running" : "done" }) : `<span class="badge neutral">${t("subagent")}</span>`)
+    : past ? `<span class="badge neutral">${t("past · read-only")}</span>` : statusBadge(agent && agent !== "shell" && s.status));
   const box = $(".pane-tags", p.root);
   if (box.innerHTML !== tags) box.innerHTML = tags;
   p.root.classList.toggle("alert", !!name && desk.alerts.has(name));
@@ -3782,11 +3798,12 @@ function renderPaneHead(p) {
 async function setModel(name, kind, sel) {
   const s = sessionInfo(name), v = sel.value;
   sel.disabled = true;
-  toast(`Switching ${kind} to ${v || "default"}…`, "normal", 15000);
+  const value = v || t("default");
+  toast(kind === "model" ? t("Switching model to {value}…", { value }) : t("Switching effort to {value}…", { value }), "normal", 15000);
   try {
     await api(`/api/sessions/${encodeURIComponent(name)}/model`, { method: "POST", body: JSON.stringify({ [kind]: v }) });
     if (s) s[kind] = v;
-    toast(`${kind === "model" ? "Model" : "Effort"}: ${v || "default"} (this session only)`, "positive");
+    toast(kind === "model" ? t("Model: {value} (this session only)", { value }) : t("Effort: {value} (this session only)", { value }), "positive");
   } catch (err) {
     sel.value = (s && s[kind]) || "";
     toast(err.message, "negative", 5000);
@@ -3833,12 +3850,12 @@ function editInline(target, value, max, label, save, btn) {
 }
 
 function startRename(name, past, target, btn) {
-  if (name) editInline(target, bare(name), 40, `New name for ${bare(name)}`, (v) => renameSession(name, v), btn);
-  else if (past) editInline(target, past.title, 120, "Conversation title (empty = automatic)", (v) => renamePast(past, v), btn);
+  if (name) editInline(target, bare(name), 40, t("New name for {name}", { name: bare(name) }), (v) => renameSession(name, v), btn);
+  else if (past) editInline(target, past.title, 120, t("Conversation title (empty = automatic)"), (v) => renamePast(past, v), btn);
 }
 
 async function renameSession(old, typed) {
-  if (!NAME_RE.test(typed)) throw new Error("Use letters, numbers, - or _ (max 40).");
+  if (!NAME_RE.test(typed)) throw new Error(t("Use letters, numbers, - or _ (max 40)."));
   await api(`/api/sessions/${encodeURIComponent(old)}/rename`, { method: "POST", body: JSON.stringify({ name: typed }) });
   const name = (onLinux(old) ? LX : "") + typed;
   const draft = localStorage.getItem(`draft:${old}`);
@@ -3860,15 +3877,15 @@ async function renamePast(past, title) {
 
 /* AI usage strip (desktop sidebar, top of the phone home): 5h % · week %, 5h reset time; weekly reset in the tooltip */
 const hm = (t) => new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const dhm = (t) => new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const dhm = (t) => new Date(t * 1000).toLocaleString(LANG === "ko" ? LOCALE : "en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 async function loadUsage() {
   let u, lx = null;
   const remote = linuxServer && api("/api/linux/usage").catch(() => null);
   try { u = await api("/api/usage"); lx = remote && await remote; } catch { return; }
-  const rows = [...usageRows(u, lx ? "This PC" : ""), ...(lx ? usageRows(lx, "Linux server") : [])];
+  const rows = [...usageRows(u, lx ? t("This PC") : ""), ...(lx ? usageRows(lx, t("Linux server")) : [])];
   for (const el of [$("#desk-usage"), $("#home-usage")]) {
     el.innerHTML = rows.join("");
-    el.setAttribute("aria-label", ["Open usage report", ...Array.from(el.querySelectorAll(".du"), row => row.title)].join(". "));
+    el.setAttribute("aria-label", [t("Open usage report"), ...Array.from(el.querySelectorAll(".du"), row => row.title)].join(". "));
     el.hidden = !rows.length;
   }
 }
@@ -3876,14 +3893,16 @@ function usageRows(u, where = "") {
   const pct = (v) => (v == null ? "–" : `${Math.round(v)}%`);
   const rows = [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"]].filter(([k]) => u[k]).map(([k, name]) => {
     const x = u[k];
-    const tip = [`${name} (${k === "claude" ? "active account" : "default CLI login"}): 5-hour ${pct(x.five)}${x.fiveReset ? `, resets ${hm(x.fiveReset)}` : ""}`,
-      `week ${pct(x.week)}${x.weekReset ? `, resets ${dhm(x.weekReset)}` : ""}`].join(" · ") + (x.asOf ? ` (as of ${hm(x.asOf)})` : "");
+    const five = { pct: pct(x.five), time: x.fiveReset && hm(x.fiveReset) }, week = { pct: pct(x.week), time: x.weekReset && dhm(x.weekReset) };
+    const tip = (k === "claude" ? t("{name} (active account)", { name }) : t("{name} (default CLI login)", { name })) + ": " +
+      [x.fiveReset ? t("5-hour {pct}, resets {time}", five) : t("5-hour {pct}", five), x.weekReset ? t("week {pct}, resets {time}", week) : t("week {pct}", week)].join(" · ") +
+      (x.asOf ? " " + t("(as of {time})", { time: hm(x.asOf) }) : "");
     // one thin line gauge each for the 5-hour and weekly windows
     const gauge = (label, v, reset) => `<span class="dg-gauge${v >= 80 ? " hot" : ""}"><b>${label}</b><i><u style="width:${Math.min(100, v || 0)}%"></u></i><span>${pct(v)}</span><span class="t-caption1">${reset}</span></span>`;
     // two lines per AI: the 5-hour window, then the week, each with its reset time
     const tip2 = where ? `${where} · ${tip}` : tip;
-    return `<span class="du" role="group" title="${esc(tip2)}" aria-label="${esc(tip2)}">${I[k]}<span class="du-lines">${gauge("5h", x.five, x.fiveReset ? hm(x.fiveReset) : "reset")}` +
-      `${gauge("W", x.week, x.weekReset ? dhm(x.weekReset) : "reset")}</span></span>`;
+    return `<span class="du" role="group" title="${esc(tip2)}" aria-label="${esc(tip2)}">${I[k]}<span class="du-lines">${gauge(t("5h"), x.five, x.fiveReset ? hm(x.fiveReset) : t("reset"))}` +
+      `${gauge(t("W"), x.week, x.weekReset ? dhm(x.weekReset) : t("reset"))}</span></span>`;
   });
   return where && rows.length ? [`<span class="du-pc t-caption1">${esc(where)}</span>`, ...rows] : rows;
 }
@@ -3893,7 +3912,7 @@ const usageAgents = [["claude", "Claude"], ["codex", "Codex"], ["gemini", "agy"]
 const usageKinds = {new:"new", cache_read:"read", cache_write:"write", output:"out"};
 const usageDialog = $("#usage-dialog");
 const usageBars = $("#usage-bars"), usageDetail = $("#usage-detail");
-const usageDay = new Intl.DateTimeFormat("en-US", {month:"short", day:"numeric"});
+const usageDay = new Intl.DateTimeFormat(LOCALE, {month:"short", day:"numeric"});
 const usageSum = (row, key) => usageAgents.reduce((sum, [agent]) => sum + (row[agent]?.[key] || 0), 0);
 const usageMoney = new Intl.NumberFormat("en-US", {style:"currency", currency:"USD", maximumFractionDigits:4});
 
@@ -3901,28 +3920,28 @@ function usageCard([agent, name], report) {
   const a = report.agents[agent], first = report.quota[agent][0];
   const input = a.new + a.read + a.write;
   const hit = input ? Math.round(1000 * a.read / input) / 10 + "%" : "—";
-  const points = n => n == null ? "—" : n + (n === 1 ? " pt" : " pts");
+  const points = n => n == null ? "—" : n === 1 ? t("{n} pt", { n }) : t("{n} pts", { n });
   return `<section data-agent="${agent}">
     <div class="usage-stats">
-      <h3 class="t-body1">${I[agent]}${name}<b>${tokenCount(a.tokens)} tokens</b></h3>
-      <dl><dt>Requests</dt><dd>${exactTokens.format(a.requests)}</dd>
-        <dt>Cache hit</dt><dd>${hit}</dd>
-        <dt>Weekly quota used</dt><dd>${points(a.weekUsed)}</dd>
-        <dt>5-hour quota used</dt><dd>${points(a.fiveUsed)}</dd></dl>
-      ${a.weekPerMillion == null ? "" : `<p>≈${a.weekPerMillion}% of weekly quota per 1M tokens</p>`}
-      <p>${first ? "Recording quota since " + tokenDate.format(first[0] * 1000) : "No quota readings yet"}</p>
+      <h3 class="t-body1">${I[agent]}${name}<b>${t("{n} tokens", { n: tokenCount(a.tokens) })}</b></h3>
+      <dl><dt>${t("Requests")}</dt><dd>${exactTokens.format(a.requests)}</dd>
+        <dt>${t("Cache hit")}</dt><dd>${hit}</dd>
+        <dt>${t("Weekly quota used")}</dt><dd>${points(a.weekUsed)}</dd>
+        <dt>${t("5-hour quota used")}</dt><dd>${points(a.fiveUsed)}</dd></dl>
+      ${a.weekPerMillion == null ? "" : `<p>${t("≈{n}% of weekly quota per 1M tokens", { n: a.weekPerMillion })}</p>`}
+      <p>${first ? t("Recording quota since {time}", { time: tokenDate.format(first[0] * 1000) }) : t("No quota readings yet")}</p>
     </div>
     ${agent === "codex" ? usageCost(report.codex) : ""}
   </section>`;
 }
 
 function usageCost({usd, allowanceUsd, priorityTokens, ultrafastTokens, unpriced}) {
-  return `<div id="usage-cost"><div><h3 class="t-body1">${I.codex}Codex pricing</h3>
-    <span>API-equivalent <b>${usageMoney.format(usd)}</b></span>
-    <span>Allowance-weighted <b>${usageMoney.format(allowanceUsd)}</b></span></div>
-    ${priorityTokens ? `<p>${exactTokens.format(priorityTokens)} priority tokens count without a multiplier.</p>` : ""}
-    ${ultrafastTokens ? `<p>Ultrafast multipliers apply to ${exactTokens.format(ultrafastTokens)} tokens.</p>` : ""}
-    ${unpriced.length ? `<p>Costs exclude unpriced models (${esc(unpriced.join(", "))}).</p>` : ""}</div>`;
+  return `<div id="usage-cost"><div><h3 class="t-body1">${I.codex}${t("Codex pricing")}</h3>
+    <span>${t("API-equivalent {cost}", { cost: `<b>${usageMoney.format(usd)}</b>` })}</span>
+    <span>${t("Allowance-weighted {cost}", { cost: `<b>${usageMoney.format(allowanceUsd)}</b>` })}</span></div>
+    ${priorityTokens ? `<p>${t("{n} priority tokens count without a multiplier.", { n: exactTokens.format(priorityTokens) })}</p>` : ""}
+    ${ultrafastTokens ? `<p>${t("Ultrafast multipliers apply to {n} tokens.", { n: exactTokens.format(ultrafastTokens) })}</p>` : ""}
+    ${unpriced.length ? `<p>${t("Costs exclude unpriced models ({models}).", { models: esc(unpriced.join(", ")) })}</p>` : ""}</div>`;
 }
 
 function usageBucketDetail(report, bucket) {
@@ -3931,11 +3950,11 @@ function usageBucketDetail(report, bucket) {
   const rows = usageAgents.map(([agent, name]) => {
     const a = bucket[agent];
     return `<div data-agent="${agent}"><span>${name}</span> <b>${exactTokens.format(a?.tokens || 0)}</b>
-      <span>${exactTokens.format(a?.requests || 0)} ${a?.requests === 1 ? "request" : "requests"}</span></div>`;
+      <span>${requestCount(a?.requests || 0, exactTokens.format)}</span></div>`;
   });
   return `<strong>${tokenDate.format(bucket.t * 1000)} – ${until}</strong>
-    <div>Total tokens <b>${exactTokens.format(usageSum(bucket, "tokens"))}</b></div>
-    ${rows.join(" ")} <div>Codex API-equivalent <b>${usageMoney.format(bucket.codex?.usd || 0)}</b></div>`;
+    <div>${t("Total tokens")} <b>${exactTokens.format(usageSum(bucket, "tokens"))}</b></div>
+    ${rows.join(" ")} <div>${t("Codex API-equivalent")} <b>${usageMoney.format(bucket.codex?.usd || 0)}</b></div>`;
 }
 
 // Both plots reserve a full slot for the current, partial bucket. Quota points
@@ -3976,7 +3995,7 @@ function drawUsageCharts(report, byKind, width) {
   $("#usage-empty").hidden = !!peak;
   const unit = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, peak) / 4)));
   const max = Math.ceil(peak / (unit * 4)) * unit * 4;
-  usageBars.innerHTML = !peak ? "" : chart(byKind ? "Tokens by kind" : "Tokens by agent", 148, max, compactTokens, (y, bottom) =>
+  usageBars.innerHTML = !peak ? "" : chart(byKind ? t("Tokens by kind") : t("Tokens by agent"), 148, max, compactTokens, (y, bottom) =>
     buckets.map((b, index) => {
       let sum = 0;
       const stack = series.map(([key, label]) => {
@@ -3998,7 +4017,7 @@ function drawUsageCharts(report, byKind, width) {
       const readings = quota[agent];
       if (!readings.length) continue;
       active.push(`<span data-agent="${agent}">${name}</span>`);
-      for (const [column, period] of [[2, "weekly"], [1, "5-hour"]]) {
+      for (const column of [2, 1]) {
         const points = [];
         let cx, cy, latest;
         for (const reading of readings) {
@@ -4009,7 +4028,7 @@ function drawUsageCharts(report, byKind, width) {
           points.push(`${cx},${cy}`);
         }
         if (!points.length) continue;
-        const title = `${name} ${period} quota, latest ${latest}%`;
+        const title = column === 2 ? t("{name} weekly quota, latest {n}%", { name, n: latest }) : t("{name} 5-hour quota, latest {n}%", { name, n: latest });
         descriptions.push(title);
         lines += `<g data-agent="${agent}"><title>${title}</title>
           <polyline points="${points.join(" ")}" ${column === 1 ? 'stroke-dasharray="5 4"' : ""}/>
@@ -4018,9 +4037,9 @@ function drawUsageCharts(report, byKind, width) {
     }
     return lines;
   }
-  const plot = chart("Subscription quota used over time", 100, 100, n => n + "%", quotaLines);
+  const plot = chart(t("Subscription quota used over time"), 100, 100, n => n + "%", quotaLines);
   $("#usage-quota-key").innerHTML = active.join("");
-  $("#usage-quota").innerHTML = descriptions.length ? plot : "<p>No quota readings yet</p>";
+  $("#usage-quota").innerHTML = descriptions.length ? plot : `<p>${t("No quota readings yet")}</p>`;
   $("#usage-quota svg")?.setAttribute("aria-label", descriptions.join(". "));
 }
 
@@ -4029,7 +4048,7 @@ function openUsageReport() {
   const windows = [...$("#usage-window").children], modes = [...$("#usage-mode").children];
   const controller = new AbortController(), {signal} = controller;
   const plot = $(".usage-plot");
-  let selected = windows.find(b => b.textContent === localStorage.usageWindow) || windows[1];
+  let selected = windows.find(b => b.dataset.window === localStorage.usageWindow) || windows[1];
   let report, request, timer, byKind = false, index = 0, lastWidth = 0;
   const press = (buttons, active) => buttons.forEach(b => b.setAttribute("aria-pressed", b === active));
   function hideDetail() {
@@ -4087,18 +4106,18 @@ function openUsageReport() {
     const current = request = new AbortController();
     const remote = windowsLocal && linuxServer;
     if (!report) {
-      status.textContent = "Loading usage…";
+      status.textContent = t("Loading usage…");
       content.hidden = true;
       body.scrollTop = 0;
     }
     try {
-      const next = await api(pcApi(remote, "/api/usage/history") + "?window=" + selected.textContent, {signal:current.signal});
+      const next = await api(pcApi(remote, "/api/usage/history") + "?window=" + selected.dataset.window, {signal:current.signal});
       if (current.signal.aborted || !usageDialog.open) return;
       if (!report) index = next.buckets.length - 1;
       report = next;
-      $("#usage-host").textContent = remote ? "Linux server" : "";
-      status.textContent = report.indexing ? "Indexing CLI logs… Usage may be incomplete." : "";
-      $("#usage-tokens").innerHTML = tokenCount(usageSum(report.agents, "tokens")) + " tokens";
+      $("#usage-host").textContent = remote ? t("Linux server") : "";
+      status.textContent = report.indexing ? t("Indexing CLI logs… Usage may be incomplete.") : "";
+      $("#usage-tokens").innerHTML = t("{n} tokens", { n: tokenCount(usageSum(report.agents, "tokens")) });
       $("#usage-cards").innerHTML = usageAgents.map(agent => usageCard(agent, report)).join("");
       content.hidden = false;
       draw();
@@ -4118,7 +4137,7 @@ function openUsageReport() {
   windows.forEach(button => button.addEventListener("click", () => {
     if (selected === button && report) return;
     selected = button;
-    localStorage.usageWindow = selected.textContent;
+    localStorage.usageWindow = selected.dataset.window;
     press(windows, selected);
     hideDetail();
     report = null;
@@ -4197,7 +4216,7 @@ async function openProjectFolder(key) {
   // No helper needed: copy the Samba path on the host serving this page (the Tailscale name) for Explorer's address bar.
   const unc = `\\\\${shareHost()}\\home` + (relative === "." ? "" : "\\" + relative.replaceAll("/", "\\"));
   navigator.clipboard?.writeText(unc).then(
-    () => toast(`Copied ${unc} — paste it in File Explorer's address bar (Win+E, Ctrl+L, Ctrl+V)`, "positive", 6000),
+    () => toast(t("Copied {path} — paste it in File Explorer's address bar (Win+E, Ctrl+L, Ctrl+V)", { path: unc }), "positive", 6000),
     () => {});
   const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(relative)))
     .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
@@ -4209,7 +4228,7 @@ function editProjectName(cwd) {
   const btn = $(`[data-project-name="${CSS.escape(cwd)}"]`, listEl());
   if (!btn) return;
   const target = $(".dg-project", btn.closest(".dg-head"));
-  editInline(target, state.projectNames?.[cwd] || "", 100, "Project name (empty restores path)",
+  editInline(target, state.projectNames?.[cwd] || "", 100, t("Project name (empty restores path)"),
     value => saveProjectName(cwd, value), btn);
 }
 
@@ -4217,17 +4236,18 @@ function folderDetails(cwd) {
   const group = deskGroups().find((g) => g.cwd === cwd);
   if (!group) return;
   const path = bare(cwd), live = group.live.length, past = group.past?.total || 0;
-  const items = [{icon:I.folder, label:"Copy path", onClick:async () => {
-    try { await navigator.clipboard.writeText(path); toast("Path copied", "positive"); }
-    catch { toast("Could not copy path", "negative"); }
+  const items = [{icon:I.folder, label:t("Copy path"), onClick:async () => {
+    try { await navigator.clipboard.writeText(path); toast(t("Path copied"), "positive"); }
+    catch { toast(t("Could not copy path"), "negative"); }
   }}];
-  if (explorerAvailable(cwd)) items.push({icon:I.open, label:"Open in File Explorer", onClick:() => openProjectFolder(cwd)});
-  items.push({icon:I.edit, label:"Name project", onClick:() => editProjectName(cwd)});
+  if (explorerAvailable(cwd)) items.push({icon:I.open, label:t("Open in File Explorer"), onClick:() => openProjectFolder(cwd)});
+  items.push({icon:I.edit, label:t("Name project"), onClick:() => editProjectName(cwd)});
   menu({
-    title: state.projectNames?.[cwd] || "Folder details",
-    desc: `${live} live session${live === 1 ? "" : "s"} · ${past} past conversation${past === 1 ? "" : "s"}`,
+    title: state.projectNames?.[cwd] || t("Folder details"),
+    desc: (live === 1 ? t("1 live session") : t("{n} live sessions", { n: live })) + " · " +
+      (past === 1 ? t("1 past conversation") : t("{n} past conversations", { n: past })),
     bodyHTML: `<div class="folder-detail-path t-label1">${esc(path)}</div>`,
-    items, actions:[{label:"Cancel"}],
+    items, actions:[{label:t("Cancel")}],
   });
   $("#menu-body button").focus({preventScroll:true});
 }
@@ -4265,38 +4285,38 @@ function groupsHTML(shown, pastShown, phone) {
   const liveRow = (s) => {
     const agent = agentOf(s);
     const st = agent && agent !== "shell" ? s.status : null;
-    const where = shown.has(s.name) ? `<span class="badge brand" title="In pane ${shown.get(s.name) + 1}">${shown.get(s.name) + 1}</span>` : "";
-    const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? `${s.attached} attached` : "Attached"}</span>` : "";
+    const where = shown.has(s.name) ? `<span class="badge brand" title="${t("In pane {n}", { n: shown.get(s.name) + 1 })}">${shown.get(s.name) + 1}</span>` : "";
+    const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? t("{n} attached", { n: s.attached }) : t("Attached")}</span>` : "";
     const preview = phone && st?.message && (st.subs || st.state === "done" || st.state === "waiting") ? `<span class="preview">${esc(st.message)}</span>` : "";
     const desc = s.host ? s.path : AGENT_NAMES[agent] ? [s.model, s.effort].filter(Boolean).join(" · ") : agent || s.command;
     return `<div class="ds${shown.has(s.name) ? " shown" : ""}${desk.alerts.has(s.name) ? " alert" : ""}"${drag} data-name="${esc(s.name)}">
-      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${s.away ? `<span class="agent-ic" role="img" aria-label="Away" title="Away: Claude keeps going until it needs your decision">${I.moon}</span>` : ""}${winBadge(s)}${where}${att}</span>
+      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${s.away ? `<span class="agent-ic" role="img" aria-label="${t("Away")}" title="${t("Away: Claude keeps going until it needs your decision")}">${I.moon}</span>` : ""}${winBadge(s)}${where}${att}</span>
         <span class="ds-details"><span class="desc">${esc(desc)}</span><span class="tokens"></span></span>${preview}</button>
-      ${s.host ? "" : `<button type="button" class="icon-btn" data-rename aria-label="Rename ${esc(s.name)}" title="Rename">${I.edit}</button>`}
-      <button type="button" class="icon-btn" data-more aria-label="Options for ${esc(s.name)}">${I.more}</button>
+      ${s.host ? "" : `<button type="button" class="icon-btn" data-rename aria-label="${t("Rename {name}", { name: esc(s.name) })}" title="${t("Rename")}">${I.edit}</button>`}
+      <button type="button" class="icon-btn" data-more aria-label="${t("Options for {name}", { name: esc(s.name) })}">${I.more}</button>
     </div>`;
   };
   const pastRows = (f) => f.items.map((e) => {
     const key = conversationKey(e);
     return `<div class="dpr${pastShown.has(key) ? " shown" : ""}"><button type="button" class="dp" data-past="${esc(key)}" title="${esc(e.title)}">
-      <span class="label">${esc(e.title || "(untitled)")}</span><span class="desc">${agentIcon(e.agent)}${esc(ago(e.mtime))}${profileBadge(e)}</span></button>
-      <button type="button" class="icon-btn" data-rename-past="${esc(key)}" aria-label="Rename ${esc(e.title || "(untitled)")}" title="Rename">${I.edit}</button></div>`;
+      <span class="label">${esc(e.title || t("(untitled)"))}</span><span class="desc">${agentIcon(e.agent)}${esc(ago(e.mtime))}${profileBadge(e)}</span></button>
+      <button type="button" class="icon-btn" data-rename-past="${esc(key)}" aria-label="${t("Rename {name}", { name: esc(e.title || t("(untitled)")) })}" title="${t("Rename")}">${I.edit}</button></div>`;
   }).join("") +
-    (f.items.length < f.total ? `<button type="button" class="dg-more" data-more-past="${esc(f.cwd)}">More (${f.total - f.items.length})</button>` : "");
+    (f.items.length < f.total ? `<button type="button" class="dg-more" data-more-past="${esc(f.cwd)}">${t("More ({n})", { n: f.total - f.items.length })}</button>` : "");
   const groupHTML = (g, name) => {
     const open = desk.pastOpen.has(g.cwd), fold = folderOpen(g);
     const cwd = esc(g.cwd), path = esc(bare(g.cwd)), label = esc(name);
     const explorer = explorerAvailable(g.cwd);
     return `<div class="dg" data-dir="${cwd}">
-      <div class="dg-head"${drag} title="${path} · ${phone ? "Hold, then drag" : "Drag"} to reorder folders">
-        <button type="button" class="dg-toggle dg-fold" data-fold="${cwd}" aria-label="Toggle ${label}" aria-expanded="${fold}">${I.chevronR}</button>
-        <button type="button" class="dg-project" ${explorer ? "data-explorer" : "data-fold"}="${cwd}" title="${explorer ? "Open in File Explorer · " : ""}${path}"><span class="dg-path">${label}</span></button>
+      <div class="dg-head"${drag} title="${path} · ${phone ? t("Hold, then drag to reorder folders") : t("Drag to reorder folders")}">
+        <button type="button" class="dg-toggle dg-fold" data-fold="${cwd}" aria-label="${t("Toggle {name}", { name: label })}" aria-expanded="${fold}">${I.chevronR}</button>
+        <button type="button" class="dg-project" ${explorer ? "data-explorer" : "data-fold"}="${cwd}" title="${explorer ? t("Open in File Explorer") + " · " : ""}${path}"><span class="dg-path">${label}</span></button>
         ${!fold && g.live.length ? `<span class="dg-count">${g.live.length}</span>` : ""}
-        ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="icon-btn dg-details" data-details="${cwd}" title="Folder details" aria-label="Folder details for ${label}" aria-haspopup="dialog">${I.more}</button>
-        <button type="button" class="icon-btn dg-rename" data-project-name="${cwd}" title="Name project" aria-label="Name project ${label}">${I.edit}</button>
-        <button type="button" class="dg-new" data-new="${cwd}" title="New session in ${path}" aria-label="New session in ${path}">${I.plus}</button>`}</div>
+        ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="icon-btn dg-details" data-details="${cwd}" title="${t("Folder details")}" aria-label="${t("Folder details for {name}", { name: label })}" aria-haspopup="dialog">${I.more}</button>
+        <button type="button" class="icon-btn dg-rename" data-project-name="${cwd}" title="${t("Name project")}" aria-label="${t("Name project {name}", { name: label })}">${I.edit}</button>
+        <button type="button" class="dg-new" data-new="${cwd}" title="${t("New session in {folder}", { folder: path })}" aria-label="${t("New session in {folder}", { folder: path })}">${I.plus}</button>`}</div>
       ${!fold ? "" : g.live.map(liveRow).join("") +
-        (g.past ? `<button type="button" class="dg-toggle" data-toggle="${esc(g.cwd)}" aria-expanded="${open}">${I.chevronR}<span>Past conversations (${g.past.total})</span></button>${open ? pastRows(g.past) : ""}` : "")}
+        (g.past ? `<button type="button" class="dg-toggle" data-toggle="${esc(g.cwd)}" aria-expanded="${open}">${I.chevronR}<span>${t("Past conversations ({n})", { n: g.past.total })}</span></button>${open ? pastRows(g.past) : ""}` : "")}
     </div>`;
   };
   const groups = deskGroups();
@@ -4304,17 +4324,17 @@ function groupsHTML(shown, pastShown, phone) {
     const labels = folderLabels(list);
     return list.map((g) => groupHTML(g, labels.get(g.cwd))).join("");
   };
-  const empty = `<div class="empty"><div class="t-headline2">No sessions yet</div><div class="t-body2">Start one with “New session”.</div></div>`;
+  const empty = `<div class="empty"><div class="t-headline2">${t("No sessions yet")}</div><div class="t-body2">${t("Start one with “New session”.")}</div></div>`;
   if (!linuxServer) return renderFolders(groups) || empty;
   // a Linux server is set: each PC is a collapsible section, its folders inside ("deskPcs" keeps the state)
   const pcs = loadJSON("deskPcs", {});
-  return [["local", "This PC", groups.filter((g) => !onLinux(g.cwd))], ["linux", "Linux server", groups.filter((g) => onLinux(g.cwd))]].map(([pc, name, list]) => {
+  return [["local", t("This PC"), groups.filter((g) => !onLinux(g.cwd))], ["linux", t("Linux server"), groups.filter((g) => onLinux(g.cwd))]].map(([pc, name, list]) => {
     const fold = pcs[pc] ?? true, live = list.reduce((n, g) => n + g.live.length, 0);
     const off = pc === "linux" ? linuxStatusHTML() : "";
     return `<section class="pc" data-pc="${pc}"><div class="pc-head">
       <button type="button" class="pc-fold" data-pc-fold="${pc}" aria-expanded="${fold}" title="${pc === "linux" ? esc(linuxServer) : "Windows"}">${I.chevronR}<span>${name}</span>${!fold && live ? `<span class="dg-count">${live}</span>` : ""}</button>
-      ${pc === "linux" ? `<button type="button" class="icon-btn" data-new="${LX}~" title="New session on the Linux server" aria-label="New session on the Linux server">${I.plus}</button>` : ""}</div>
-      ${fold ? off + (renderFolders(list) || `<div class="pc-off t-caption1">${pc === "linux" && state.linuxOffline ? "" : "No sessions yet"}</div>`) : off}</section>`;
+      ${pc === "linux" ? `<button type="button" class="icon-btn" data-new="${LX}~" title="${t("New session on the Linux server")}" aria-label="${t("New session on the Linux server")}">${I.plus}</button>` : ""}</div>
+      ${fold ? off + (renderFolders(list) || `<div class="pc-off t-caption1">${pc === "linux" && state.linuxOffline ? "" : t("No sessions yet")}</div>`) : off}</section>`;
   }).join("");
 }
 
@@ -4364,7 +4384,7 @@ function startEvents() {
 }
 
 function onDeskEvent(ev) {
-  const what = { stop: "done", permission: "needs approval" }[ev.kind];
+  const what = { stop: t("done"), permission: t("needs approval") }[ev.kind];
   if (!what || !desk.on) return;
   loadSessions();
   if (desk.panes[desk.focused].s.name !== ev.session) { // the focused pane's session is already in view
@@ -4400,8 +4420,21 @@ function renderNotifySwitch() {
   $("#desk-notify").setAttribute("aria-checked", String(localStorage.getItem("winNotify") === "1"));
 }
 
-const THEME_NAMES = { system: "System", light: "Light", dark: "Dark" };
+const THEME_NAMES = { system: t("System"), light: t("Light"), dark: t("Dark") };
 function renderTheme() { $("#desk-theme-val").textContent = THEME_NAMES[themePref()]; }
+const LANG_NAMES = { system: t("System"), ko: "한국어", en: "English" };
+function openLanguage() {
+  menu({
+    title: t("Language · 언어"),
+    items: Object.entries(LANG_NAMES).map(([id, name]) => ({
+      icon: I.globe, label: name + (id === langPref() ? " ✓" : ""), onClick: () => setLang(id),
+    })),
+  });
+}
+$("#desk-lang-val").textContent = LANG_NAMES[langPref()];
+$("#desk-lang").addEventListener("click", openLanguage);
+$("#setup-lang").value = langPref();
+$("#setup-lang").addEventListener("change", (e) => setLang(e.target.value));
 let lastLightTheme = lightTheme();
 window.addEventListener("themechange", () => {
   renderTheme();
@@ -4424,23 +4457,23 @@ function renderShareHost() {
   if (windowsLocal) $("#desk-share").style.display = $("#desk-fb").style.display = linuxServer ? "" : "none"; // native: only Linux files and the Linux coach need these
 }
 // native Windows app: the Linux Domus listed next to this PC's sessions, reached over SSH (the local server keeps the tunnel)
-const LINUX_WORDS = { connected: "Connected", connecting: "Connecting", key: "SSH key needed", offline: "Offline" };
-const linuxWord = () => LINUX_WORDS[state.linuxState?.state] || (state.linuxOffline ? "Offline" : "Connected");
+const LINUX_WORDS = { connected: t("Connected"), connecting: t("Connecting"), key: t("SSH key needed"), offline: t("Offline") };
+const linuxWord = () => LINUX_WORDS[state.linuxState?.state] || (state.linuxOffline ? t("Offline") : t("Connected"));
 function linuxStatusHTML() {
   const st = state.linuxState?.state;
   if (st === "key") {
-    const why = state.linuxState.detail === "SSH key needed" ? "" : ` · ${esc(state.linuxState.detail)}`;
-    return `<div class="pc-off pc-key t-caption1" role="status">SSH key needed${why}
-      <button type="button" class="btn sm outlined primary" data-linux-key>Set up key</button></div>`;
+    const why = state.linuxState.detail === "SSH key needed" ? "" : ` · ${esc(tError(state.linuxState.detail))}`;
+    return `<div class="pc-off pc-key t-caption1" role="status">${t("SSH key needed")}${why}
+      <button type="button" class="btn sm outlined primary" data-linux-key>${t("Set up key")}</button></div>`;
   }
-  if (st === "connecting") return `<div class="pc-off t-caption1" role="status">Connecting over SSH…</div>`;
-  if (st === "offline" || state.linuxOffline) return `<div class="pc-off t-caption1" role="status">Offline · ${esc(state.linuxState?.detail || state.linuxOffline)}</div>`;
+  if (st === "connecting") return `<div class="pc-off t-caption1" role="status">${t("Connecting over SSH…")}</div>`;
+  if (st === "offline" || state.linuxOffline) return `<div class="pc-off t-caption1" role="status">${t("Offline")} · ${esc(tError(state.linuxState?.detail) || state.linuxOffline)}</div>`;
   return "";
 }
 function renderLinuxServer() {
   $("#desk-linux").hidden = !windowsLocal;
-  $("#desk-linux-val").textContent = linuxServer ? linuxWord() : "Off";
-  $("#desk-linux").title = linuxServer ? `${linuxServer} · click to change` : "Connect to a Linux server over SSH";
+  $("#desk-linux-val").textContent = linuxServer ? linuxWord() : t("Off");
+  $("#desk-linux").title = linuxServer ? t("{server} · click to change", { server: linuxServer }) : t("Connect to a Linux server over SSH");
 }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-linux-key]");
@@ -4448,11 +4481,11 @@ document.addEventListener("click", async (e) => {
   b.disabled = true;
   try {
     await api("/api/linux-server/key", { method: "POST" });
-    toast("Type the server password in the SSH window that opened", "normal", 6000);
+    toast(t("Type the server password in the SSH window that opened"), "normal", 6000);
   } catch (err) { toast(err.message, "negative", 5000); b.disabled = false; }
 });
 $("#desk-linux").addEventListener("click", async () => {
-  const v = prompt("Linux server over SSH, like me@my-server or me@100.64.0.1:22 (as in ssh me@…). Empty = off.", linuxServer);
+  const v = prompt(t("Linux server over SSH, like me@my-server or me@100.64.0.1:22 (as in ssh me@…). Empty = off."), linuxServer);
   if (v === null) return;
   try {
     ({ server: linuxServer, linuxState: state.linuxState } = await api("/api/linux-server", { method: "POST", body: JSON.stringify({ server: v.trim() }) }));
@@ -4470,9 +4503,9 @@ $("#desk-linux").addEventListener("click", async () => {
   loadUsage();
 });
 $("#desk-share").addEventListener("click", () => {
-  const v = prompt(`Server name or IP you use in File Explorer (\\\\<this>\\home). Empty = automatic (${autoShareHost()}).`, shareHost());
+  const v = prompt(t("Server name or IP you use in File Explorer (\\\\<this>\\home). Empty = automatic ({host}).", { host: autoShareHost() }), shareHost());
   if (v === null) return;
-  if (v.trim() && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,251}[A-Za-z0-9]$/.test(v.trim())) { toast("Enter just a hostname or IP", "negative"); return; }
+  if (v.trim() && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,251}[A-Za-z0-9]$/.test(v.trim())) { toast(t("Enter just a hostname or IP"), "negative"); return; }
   v.trim() ? localStorage.setItem("shareHost", v.trim()) : localStorage.removeItem("shareHost");
   renderShareHost();
 });
@@ -4484,10 +4517,10 @@ $("#desk-browser").addEventListener("click", () => window.pywebview?.api?.browse
 
 $("#desk-notify").addEventListener("click", async () => {
   if (localStorage.getItem("winNotify") === "1") { localStorage.setItem("winNotify", "0"); renderNotifySwitch(); return; }
-  if (!window.Notification) { toast("This browser has no notifications", "cautionary"); return; }
+  if (!window.Notification) { toast(t("This browser has no notifications"), "cautionary"); return; }
   const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
   if (perm === "granted") localStorage.setItem("winNotify", "1");
-  else toast("Notifications are blocked for this site", "cautionary", 4000);
+  else toast(t("Notifications are blocked for this site"), "cautionary", 4000);
   renderNotifySwitch();
 });
 

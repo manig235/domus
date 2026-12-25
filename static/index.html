@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -25,6 +25,7 @@
       apply();
     })();
   </script>
+  <script src="i18n.js"></script>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -136,6 +137,7 @@
       <button type="button" class="switch-row" id="desk-share"><span>Windows share</span><b class="t-caption1" id="desk-share-val"></b></button>
       <button type="button" class="switch-row pcs-link" id="desk-pcs" aria-haspopup="dialog" hidden><span>Agent PC</span><b class="t-caption1"></b></button>
       <button type="button" class="switch-row" id="desk-theme"><span>Theme</span><b class="t-caption1" id="desk-theme-val"></b></button>
+      <button type="button" class="switch-row" id="desk-lang" aria-haspopup="dialog"><span>Language · 언어</span><b class="t-caption1" id="desk-lang-val"></b></button>
       <button type="button" class="switch-row coach-link" id="desk-fb" aria-haspopup="dialog"><span>Language Coach</span><b class="t-caption1" id="desk-coach-status">Off</b></button>
       <button type="button" class="switch-row" id="desk-setup" aria-haspopup="dialog"><span>Setup</span></button>
       <button type="button" class="switch-row" id="desk-browser" hidden><span>Open in browser</span></button>
@@ -253,7 +255,7 @@
   </div>
 </dialog>
 
-<dialog id="setup-dialog" lang="en" aria-labelledby="setup-title" aria-describedby="setup-intro">
+<dialog id="setup-dialog" aria-labelledby="setup-title" aria-describedby="setup-intro">
   <header class="account-head">
     <h2 class="t-heading2" id="setup-title" tabindex="-1" autofocus>Set up Domus</h2>
     <button type="button" class="icon-btn" id="setup-close" aria-label="Close setup"></button>
@@ -261,6 +263,14 @@
   <div class="setup-body t-body2">
     <p class="setup-tagline">Many agents. One home.</p>
     <p id="setup-intro">Start with a shell on the machine running Domus. Choose a folder, name your session, and select Create.</p>
+    <section class="setup-lang">
+      <label for="setup-lang" class="t-label1">Language · 언어</label>
+      <select class="sel" id="setup-lang">
+        <option value="system">System</option>
+        <option value="ko">한국어</option>
+        <option value="en">English</option>
+      </select>
+    </section>
     <section class="setup-rewrite">
       <label for="rewrite-provider" class="t-label1">Auto-rewrite prompts</label>
       <p id="rewrite-note">Before sending, the selected AI edits your Chat message for clarity in the same language. The edited version goes directly to your agent. This extra request uses the provider’s default account and may cost money. Applies to all panes in this browser.</p>
@@ -284,11 +294,11 @@
     </section>
     <section aria-labelledby="setup-agents-title">
       <h3 class="t-label1" id="setup-agents-title">Optional agent sign-in</h3>
-      <p>Sign in to Claude, Codex, or Antigravity (<code>agy</code>) on the session host before choosing that agent in New session. Open Manage accounts to add Codex or Gemini profiles. Claude can use <code>cswap</code> for multiple accounts.</p>
+      <p data-html>Sign in to Claude, Codex, or Antigravity (<code>agy</code>) on the session host before choosing that agent in New session. Open Manage accounts to add Codex or Gemini profiles. Claude can use <code>cswap</code> for multiple accounts.</p>
     </section>
     <section aria-labelledby="setup-ssh-title">
       <h3 class="t-label1" id="setup-ssh-title">Optional remote host</h3>
-      <p>Install Domus and tmux on a remote Linux host. On the computer with OpenSSH, run <code>domus --ssh user@host</code> and open the private link it prints.</p>
+      <p data-html>Install Domus and tmux on a remote Linux host. On the computer with OpenSSH, run <code>domus --ssh user@host</code> and open the private link it prints.</p>
     </section>
   </div>
   <footer class="setup-actions">
@@ -297,15 +307,15 @@
   </footer>
 </dialog>
 
-<dialog id="usage-dialog" lang="en" aria-labelledby="usage-title">
+<dialog id="usage-dialog" aria-labelledby="usage-title">
   <header class="account-head">
     <h2 class="t-heading2" id="usage-title" tabindex="-1" autofocus>Usage</h2>
     <span id="usage-host" class="t-label2"></span>
     <div class="seg" id="usage-window" role="group" aria-label="Time window">
-      <button type="button">5h</button>
-      <button type="button">24h</button>
-      <button type="button">7d</button>
-      <button type="button">30d</button>
+      <button type="button" data-window="5h">5h</button>
+      <button type="button" data-window="24h">24h</button>
+      <button type="button" data-window="7d">7d</button>
+      <button type="button" data-window="30d">30d</button>
     </div>
     <button type="button" class="icon-btn" id="usage-close" aria-label="Close usage"></button>
   </header>
@@ -341,7 +351,7 @@
   </div>
 </dialog>
 
-<dialog id="token-dialog" lang="en" aria-labelledby="token-title" aria-describedby="token-session">
+<dialog id="token-dialog" aria-labelledby="token-title" aria-describedby="token-session">
   <header class="account-head">
     <div>
       <h2 class="t-heading2" id="token-title" tabindex="-1" autofocus>Token report</h2>
@@ -379,7 +389,7 @@
   </div>
 </dialog>
 
-<dialog id="pcs-dialog" lang="en" aria-labelledby="pcs-title">
+<dialog id="pcs-dialog" aria-labelledby="pcs-title">
   <header class="account-head">
     <h2 class="t-heading2" id="pcs-title" tabindex="-1" autofocus>Agent PC</h2>
     <button type="button" class="icon-btn" id="pcs-close" aria-label="Close Agent PC"></button>
@@ -392,7 +402,7 @@
   </div>
 </dialog>
 
-<dialog id="mac-dialog" lang="en" aria-labelledby="mac-title">
+<dialog id="mac-dialog" aria-labelledby="mac-title">
   <header class="account-head">
     <h2 class="t-heading2" id="mac-title">Wake-on-LAN</h2>
   </header>
@@ -410,7 +420,7 @@
   </form>
 </dialog>
 
-<dialog id="coach-dialog" lang="en" aria-labelledby="coach-title" aria-describedby="coach-intro">
+<dialog id="coach-dialog" aria-labelledby="coach-title" aria-describedby="coach-intro">
   <header class="account-head">
     <h2 class="t-heading2" id="coach-title" tabindex="-1" autofocus>Language Coach</h2>
     <button type="button" class="icon-btn" id="coach-close" aria-label="Close coach settings"></button>
@@ -454,7 +464,7 @@
         <div class="form-control" id="coach-folder">
           <label for="coach-directory">Study folder on the session host</label>
           <div class="text-field"><input id="coach-directory" placeholder="~/EnglishStudy" maxlength="4096" spellcheck="false" autocapitalize="off" aria-describedby="coach-folder-info"></div>
-          <p class="message" id="coach-folder-info">Choose a folder under your home directory. Errors are saved in <code>error-log.jsonl</code> and daily reports in files named <code>YYYY-MM-DD.md</code>.</p>
+          <p class="message" id="coach-folder-info" data-html>Choose a folder under your home directory. Errors are saved in <code>error-log.jsonl</code> and daily reports in files named <code>YYYY-MM-DD.md</code>.</p>
         </div>
       </fieldset>
     </div>
@@ -476,6 +486,7 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
+<script>translatePage();</script>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>
 <script src="vendor/katex/katex.min.js"></script>

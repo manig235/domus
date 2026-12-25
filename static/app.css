@@ -1088,3 +1088,9 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 #sessions .pc-fold { height: 44px; font-size: 15px; }
 #sessions .pc-head .icon-btn { width: 40px; height: 40px; }
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+
+/* Korean: wrap UI sentences between words; these fixed widths need more room */
+:lang(ko) :is(dialog, .sheet, .empty, .desk-keys) { word-break: keep-all; overflow-wrap: break-word; }
+:lang(ko) .pane-info { flex-basis: 220px; }
+:lang(ko) .dg-gauge b { width: 28px; }
+:lang(ko) .agent-opts .opt-row > span { width: 56px; }
