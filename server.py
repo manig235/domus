@@ -3641,6 +3641,25 @@ def api_session_tokens(name: str):
     return {"session": name, **cached[1]}
 
 
+@app.get("/api/sessions/{name}/usage")
+def api_session_usage(name: str, window: str = "24h"):
+    """This session's tokens over time, and its estimated share of the agent's quota use in the window."""
+    pane = find_pane(name) if NAME_RE.match(name) else None
+    path = token_log(pane) if pane and pane.get("agent") in ("claude", "codex", "gemini") else None
+    if not path:
+        raise HTTPException(404, "No token usage recorded for this session yet.")
+    mine = usage_history(window, str(path))
+    every = usage_history(window)
+    agent, a = pane["agent"], mine["agents"][pane["agent"]]
+    total = every["agents"][agent]
+    share = a["tokens"] / total["tokens"] if total["tokens"] else None
+    # shortcut: quota share is this session's token share times the agent's quota rise; requests differ in cost
+    for k in ("weekUsed", "fiveUsed"):
+        a[k] = round(total[k] * share, 1) if share is not None and total[k] is not None else None
+    a["share"] = round(share, 4) if share is not None else None
+    return {"session": name, "agent": agent, **mine, "quota": {agent: every["quota"][agent]}}
+
+
 def tokens_poll() -> dict[str, dict]:
     out = {}
     for s in list_sessions():
@@ -3878,6 +3897,11 @@ def quota_used(points: list[tuple[float, float | None]]) -> float | None:
 
 @app.get("/api/usage/history")
 def api_usage_history(window: str = "24h"):
+    return usage_history(window)
+
+
+def usage_history(window: str, path: str | None = None) -> dict:
+    """Token buckets for a window; with path, only that log file's requests (quota readings stay agent-wide)."""
     if window not in USAGE_WINDOWS:
         raise HTTPException(400, "Use a window of 5h, 24h, 7d or 30d.")
     span, step = USAGE_WINDOWS[window]
@@ -3890,7 +3914,8 @@ def api_usage_history(window: str = "24h"):
     db = usage_db()
     try:
         rows = db.execute("""select agent, cast((ts - ?) / ? as integer), model, tier, sum(new), sum(read), sum(write),
-                             sum(out), sum(think), count(*) from req where ts >= ? group by 1, 2, 3, 4""", (start, step, start)).fetchall()
+                             sum(out), sum(think), count(*) from req where ts >= ? and (? is null or path = ?)
+                             group by 1, 2, 3, 4""", (start, step, start, path, path)).fetchall()
         qrows = db.execute("select agent, ts, five, week from quota where ts >= ? order by ts", (start,)).fetchall()
     finally:
         db.close()

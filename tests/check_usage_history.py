@@ -47,6 +47,13 @@ with open(server.PROJECTS / "p" / "b.jsonl", "a") as fh:                        
     fh.write(json.dumps(asst("m4", 30)) + "\n")
 server.usage_scan()
 assert server.api_usage_history("5h")["agents"]["claude"]["requests"] == 4
+codex_log = server.CODEX_SESSIONS / "2026" / "rollout-a.jsonl"                    # one session's share
+server.find_pane = lambda name: {"agent": "codex"} if name == "s1" else None
+server.token_log = lambda pane: codex_log
+u = server.api_session_usage("s1", "5h")
+assert u["agents"]["codex"]["tokens"] == 1_000_000 and u["agents"]["claude"]["tokens"] == 0, u["agents"]
+assert u["agents"]["codex"]["share"] == round(1_000_000 / 1_000_320, 4) and u["agents"]["codex"]["weekUsed"] == 13.0
+assert list(u["quota"]) == ["codex"]
 try:
     server.api_usage_history("2w")
     raise AssertionError("bad window accepted")
