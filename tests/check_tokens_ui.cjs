@@ -63,7 +63,9 @@ async function check(browser, phone, colorScheme) {
   if (phone) {
     await page.click("#btn-term-more");
     assert.equal(await page.innerText("#menu-desc"), await label.getAttribute("title"));
+    await page.clock.runFor(100); // the sheet opens on the next frame; closing before it would leave it open
     await page.keyboard.press("Escape");
+    await page.clock.runFor(100);
   } else {
     await page.click('[data-preset="2"]');
     await page.locator(".pane").nth(1).click();
@@ -88,13 +90,23 @@ async function check(browser, phone, colorScheme) {
     assert.equal(await note.evaluate(el => el.classList.contains("cold")), left < 0);
     await shot(left < 0 ? "cold" : "warm");
   }
+  for (const [idle, expected] of [[600, "Cache likely warm"], [2 * 3600, ""],
+      [4 * 3600, "Cache likely cold · this message re-reads 202k tokens"]]) { // Codex, agy: no lifetime in the log
+    sessions[0].tokens = {...sessions[1].tokens, lastAt: now - idle};
+    await page.evaluate(() => loadSessions());
+    await compose.focus();
+    assert.equal(await note.textContent(), expected);
+    assert.equal(await note.isVisible(), !!expected);
+    assert.equal(await note.evaluate(el => el.classList.contains("cold")), idle > 3 * 3600);
+    if (expected) await shot(idle < 3600 ? "likely-warm" : "likely-cold");
+  }
   for (const [tokens, expected] of [[sessions[1].tokens, "14.8M tok · ctx 202k"],
       [{total:12345, context:950, window:null}, "12.3k tok · ctx 950"], [undefined, ""]]) {
     sessions[0].tokens = tokens;
     await page.evaluate(() => loadSessions());
     assert.equal(await label.textContent(), expected);
     assert.equal(await label.isVisible(), !!tokens);
-    assert.equal(await note.isVisible(), false); // no cache time known: Codex, agy
+    assert.equal(await note.isVisible(), false); // no request time known
     assert.equal(await label.locator(".hot").count(), 0);
   }
   assert.deepEqual(errors, []);

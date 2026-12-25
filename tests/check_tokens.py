@@ -22,11 +22,14 @@ for rec, until in ((use("m1", input_tokens=9), None),
     assert a.get("cacheUntil") == until and a["context"] == 9, (rec, a)
 g = new()  # agy: cached input is reported apart
 server.add_tokens(g, "gemini", {"source": "MODEL", "input_tokens": 2, "cache_read_tokens": 10, "output_tokens": 3})
-assert (g["total"], g["context"]) == (15, 15), g
-c = new()  # codex: running total plus the window
-server.add_tokens(c, "codex", {"type": "event_msg", "payload": {"type": "token_count", "info": {
-    "total_token_usage": {"total_tokens": 500}, "last_token_usage": {"total_tokens": 120}, "model_context_window": 1000}}})
-assert (c["total"], c["context"], c["window"]) == (500, 120, 1000), c
+assert (g["total"], g["context"], g.get("lastAt")) == (15, 15, None), g
+server.add_tokens(g, "gemini", {"source": "MODEL", "input_tokens": 2, "created_at": "2026-12-24T00:00:00Z"})
+assert g["lastAt"] == start, g
+c = new()  # codex: running total plus the window; a repeated total is no new request
+for at in ("2026-12-24T00:00:00Z", "2026-12-24T05:00:00Z"):
+    server.add_tokens(c, "codex", {"type": "event_msg", "timestamp": at, "payload": {"type": "token_count", "info": {
+        "total_token_usage": {"total_tokens": 500}, "last_token_usage": {"total_tokens": 120}, "model_context_window": 1000}}})
+    assert (c["total"], c["context"], c["window"], c["lastAt"]) == (500, 120, 1000, start), c
 with tempfile.TemporaryDirectory() as d:  # appended bytes only; a half-written line waits for the next pass
     p = Path(d) / "t.jsonl"
     line = json.dumps({"source": "MODEL", "input_tokens": 1, "output_tokens": 1})

@@ -3422,7 +3422,7 @@ def codex_poll(seen: dict[str, tuple[str, int, bool]]) -> list[tuple[str, str, s
 # ---------------------------------------------------------------- live token usage
 # Per session: tokens the conversation has used (input incl. cached + output, per request) and the size of the
 # last request (how full the context is). Read from each CLI's own log, only the bytes appended since last time.
-_tokens: dict[str, dict] = {}                 # session -> {"total", "context", "window", "cacheUntil"} (cacheUntil: Claude only)
+_tokens: dict[str, dict] = {}                 # session -> {"total", "context", "window", "cacheUntil" (Claude), "lastAt" (Codex, agy)}
 _token_files: dict[str, dict] = {}           # log path -> {"offset", "total", "context", "window", "last_id"}
 
 
@@ -3433,11 +3433,21 @@ def token_log(pane: dict) -> Path | None:
     return path
 
 
+def rec_time(rec: dict, key: str = "timestamp") -> int | None:
+    try:
+        return int(datetime.datetime.fromisoformat(rec[key]).timestamp())
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def add_tokens(acc: dict, agent: str, rec: dict) -> None:
     if agent == "codex":
         info = (rec.get("payload") or {}).get("info") if rec.get("type") == "event_msg" else None
         if isinstance(info, dict) and info.get("total_token_usage"):
-            acc["total"] = int(info["total_token_usage"].get("total_tokens") or 0)  # codex keeps a running total
+            total = int(info["total_token_usage"].get("total_tokens") or 0)  # codex keeps a running total
+            if total != acc["total"]:  # an unchanged total is a quota update, not a request
+                acc["lastAt"] = rec_time(rec) or acc.get("lastAt")
+            acc["total"] = total
             acc["context"] = int((info.get("last_token_usage") or {}).get("total_tokens") or 0)
             acc["window"] = info.get("model_context_window") or acc.get("window")
     elif agent == "gemini":
@@ -3446,6 +3456,7 @@ def add_tokens(acc: dict, agent: str, rec: dict) -> None:
             n = sum(int(rec.get(k) or 0) for k in ("input_tokens", "cache_read_tokens", "output_tokens"))
             acc["total"] += n
             acc["context"] = n
+            acc["lastAt"] = rec_time(rec, "created_at") or acc.get("lastAt")
     else:
         msg = rec.get("message") or {}
         u = msg.get("usage") if rec.get("type") == "assistant" and not rec.get("isSidechain") else None
@@ -3460,9 +3471,8 @@ def add_tokens(acc: dict, agent: str, rec: dict) -> None:
                 acc["ttl"] = 3600
             elif wrote.get("ephemeral_5m_input_tokens"):
                 acc["ttl"] = 300
-            if acc.get("ttl"):  # every request renews the prompt cache
-                with contextlib.suppress(KeyError, TypeError, ValueError):
-                    acc["cacheUntil"] = int(datetime.datetime.fromisoformat(rec["timestamp"]).timestamp()) + acc["ttl"]
+            if acc.get("ttl") and (at := rec_time(rec)):  # every request renews the prompt cache
+                acc["cacheUntil"] = at + acc["ttl"]
             acc["total"] += n
             acc["context"] = n
             acc["last_id"] = msg.get("id")
@@ -3491,7 +3501,7 @@ def read_tokens(path: Path, agent: str) -> dict | None:
             if isinstance(rec, dict):
                 add_tokens(acc, agent, rec)
         acc["offset"] += end
-    return {k: acc.get(k) for k in ("total", "context", "window", "cacheUntil")}
+    return {k: acc.get(k) for k in ("total", "context", "window", "cacheUntil", "lastAt")}
 
 
 # Detailed report for one session, on demand: where its tokens went, prompt by prompt.

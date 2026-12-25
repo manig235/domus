@@ -436,12 +436,17 @@ function tokenDetails(t) {
     (t.window ? `\nContext window: ${exactTokens.format(t.window)}` : "");
 }
 
-// Claude's prompt cache, shown while typing: once it has expired, the next message sends the whole conversation again
+// Prompt cache, shown while typing: once it has expired, the next message sends the whole conversation again.
+// Claude logs the lifetime. Codex and agy don't, so theirs is a guess from past gaps: warm within 1 h, cold after 3 h.
 function renderCache(el, t) {
-  const left = t?.cacheUntil ? t.cacheUntil - Date.now() / 1000 : null;
-  el.textContent = left === null ? "" : left > 0 ? `Cache warm · ${Math.ceil(left / 60)} min left`
-    : `Cache cold · this message re-reads ${compactTokens(t.context)} tokens`;
-  el.classList.toggle("cold", left !== null && left <= 0);
+  const now = Date.now() / 1000;
+  const left = t?.cacheUntil ? t.cacheUntil - now : null;
+  const idle = left === null && t?.lastAt ? now - t.lastAt : null;
+  const cold = left !== null ? left <= 0 : idle !== null && idle >= 3 * 3600;
+  el.textContent = cold ? `Cache ${left === null ? "likely " : ""}cold · this message re-reads ${compactTokens(t.context)} tokens`
+    : left !== null ? `Cache warm · ${Math.ceil(left / 60)} min left`
+    : idle !== null && idle < 3600 ? "Cache likely warm" : "";
+  el.classList.toggle("cold", cold);
 }
 function renderTokens(el, t, short = false) {
   const title = tokenDetails(t);
