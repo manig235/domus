@@ -33,7 +33,7 @@ const I = {
   down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   folder: svg('<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>'),
   accounts: svg('<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/>'),
-  help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2l-1.5 1.2v1.3M12 16.5h.01"/>'),
+  settings: svg('<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>'),
   file: svg('<path d="M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M13.5 3.5V9H19"/>'),
   image: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.5-4.5-8.5 8.5"/>'),
   android: svg('<path d="M5.5 16.5v-4a6.5 6.5 0 0 1 13 0v4z"/><path d="M8 7.5L6.5 5M16 7.5L17.5 5"/><circle cx="9.5" cy="12.5" r=".9" fill="currentColor" stroke="none"/><circle cx="14.5" cy="12.5" r=".9" fill="currentColor" stroke="none"/>'),
@@ -81,7 +81,7 @@ const subModel = (b) => [b.model, b.effort].filter(Boolean).join(" · ");
 function setIcon(sel, icon) { $(sel).innerHTML = icon; }
 setIcon("#btn-refresh", I.refresh);
 setIcon("#btn-files", I.folder);
-setIcon("#btn-setup", I.help);
+setIcon("#btn-setup", I.settings);
 setIcon("#btn-accounts", I.accounts);
 setIcon("#desk-accounts", I.accounts);
 setIcon("#account-close", I.close);
@@ -146,6 +146,12 @@ function setAppHeight() {
 setAppHeight();
 
 /* ------------------------------------------------------------ toast */
+// Keep the live region inside the top modal, including when a nested dialog closes.
+const toastLayer = new MutationObserver(() => {
+  const host = $("dialog[open]:focus-within") || $("dialog[open]") || document.body;
+  host.append($("#toast"));
+});
+for (const dialog of document.querySelectorAll("dialog")) toastLayer.observe(dialog, { attributeFilter: ["open"] });
 let toastTimer;
 function toast(msg, kind = "normal", ms = 2600) {
   const el = $("#toast");
@@ -240,9 +246,8 @@ function showWindowsTools() {
   if (windowsLocal) return;
   windowsLocal = true;
   $("#pick-folder").hidden = false;
-  for (const item of [$("#desk-fb"), $("#desk-share"), $(".setup-coach"), $("#setup-ssh-title").parentElement]) {
-    item.style.display = "none";
-  }
+  $("#setup-ssh-title").parentElement.hidden = true;
+  renderShareHost();
   $("#setup-intro").textContent = t("Choose a folder on this PC and start PowerShell or an installed agent. Keep the Domus window open while you work.");
   $("#setup-agents-title").nextElementSibling.textContent = t("Install and sign in to Claude Code, Codex or Antigravity (agy) on this PC. Restart Domus after installing a CLI.");
   setupStart.textContent = t("New PowerShell session");
@@ -324,6 +329,7 @@ async function openSetup() {
   setupCheck = new AbortController();
   const { signal } = setupCheck;
   setupDialog.showModal();
+  $(".setup-body", setupDialog).scrollTop = 0;
   loadRewriteProviders(signal);
   setupStatus.textContent = t("Checking for tools…");
   setupTools.replaceChildren();
@@ -341,11 +347,11 @@ async function openSetup() {
       const style = found ? "positive" : required ? "cautionary" : "neutral";
       return `<li><code>${name}</code><span class="badge ${style}">${status}</span></li>`;
     }).join("");
-    setupStatus.textContent = windowsLocal ? t("Local Windows sessions use ConPTY.") : tools.tmux ? t("tmux is available for shell sessions.") : t("Install tmux on the session host, then reopen Setup to check again.");
+    setupStatus.textContent = windowsLocal ? t("Local Windows sessions use ConPTY.") : tools.tmux ? t("tmux is available for shell sessions.") : t("Install tmux on the session host, then reopen Settings to check again.");
     setupStart.disabled = !windowsLocal && !tools.tmux;
   } catch {
     if (signal.aborted) return;
-    setupStatus.textContent = t("Tool status is unavailable. Reopen Setup to check again.");
+    setupStatus.textContent = t("Tool status is unavailable. Reopen Settings to check again.");
     setupStart.disabled = false;
   }
 }
@@ -1626,7 +1632,7 @@ class Sess {
       if (controller.signal.aborted || this.prompts[0] !== item) return;
       this.restorePrompts();
       this.setStatus(null);
-      toast(t("Rewrite failed. Your original draft was restored. Check Setup or turn auto-rewrite off."), "cautionary", 6000);
+      toast(t("Rewrite failed. Your original draft was restored. Check Settings or turn auto-rewrite off."), "cautionary", 6000);
     } finally {
       if (this.rewriteRequest === controller) {
         this.rewriteRequest = null;
@@ -2129,7 +2135,7 @@ function choicesHTML(ch) {
 /* ------------------------------------------------------------ Agent PC */
 const pcsDialog = $("#pcs-dialog"), pcsList = $("#pcs-list"), pcsAll = $("#pcs-all");
 const pcsStatus = $("#pcs-status"), macDialog = $("#mac-dialog"), macInput = $("#mac-address");
-const pcsLinks = document.querySelectorAll(".pcs-link");
+const pcsLink = $("#setup-pcs");
 let pcsHost, pcsData, pcsRequest, pcsTimer;
 
 function pcsChoice() {
@@ -2139,15 +2145,12 @@ function pcsChoice() {
 function pcsMenuItems() {
   return pcsHost ? [{ icon: I.monitor, label: t("Agent PC"), desc: pcsChoice(), dialog: true, onClick: openPcs }] : [];
 }
-function renderPcsLinks() {
-  for (const link of pcsLinks) {
-    link.hidden = !pcsHost;
-    $("b", link).textContent = pcsChoice();
-    link.title = pcsChoice();
-  }
+function renderPcsLink() {
+  pcsLink.hidden = !pcsHost;
+  $("b", pcsLink).textContent = pcsLink.title = pcsChoice();
 }
 function syncPcsHost() {
-  // One snapshot for the settings rows. The sessions poll must not trigger more probes.
+  // One snapshot for Settings. The sessions poll must not trigger more probes.
   const host = windowsLocal ? linuxServer : "local";
   if (host === pcsHost) return;
   pcsHost = host;
@@ -2156,7 +2159,7 @@ function syncPcsHost() {
   macDialog.close();
   pcsDialog.close();
   if (host) requestPcs();
-  renderPcsLinks();
+  renderPcsLink();
 }
 
 function renderPcs() {
@@ -2239,7 +2242,7 @@ async function requestPcs(path = "", body) {
       pcsRequest = null;
       pcsList.inert = false;
       $("#mac-save").disabled = false;
-      renderPcsLinks();
+      renderPcsLink();
       renderPcs();
     }
   }
@@ -2256,10 +2259,8 @@ function openPcs() {
   }, 10000);
 }
 setIcon("#pcs-close", I.close);
-for (const link of pcsLinks) {
-  link.insertAdjacentHTML("beforeend", I.chevronR);
-  link.addEventListener("click", openPcs);
-}
+pcsLink.insertAdjacentHTML("beforeend", I.chevronR);
+pcsLink.addEventListener("click", openPcs);
 $("#pcs-close").onclick = () => pcsDialog.close();
 pcsDialog.onclose = () => clearInterval(pcsTimer);
 pcsAll.onclick = () => {
@@ -2318,7 +2319,6 @@ function coachMenuItem() {
 }
 
 function renderCoachState() {
-  $("#desk-coach-status").textContent = coachState();
   $("#setup-coach-status").textContent = coachState();
   coachSubmit.textContent = fbOn() ? t("Save settings") : t("Turn on");
   coachDisable.hidden = !fbOn();
@@ -2417,10 +2417,8 @@ async function openCoach() {
 }
 
 setIcon("#coach-close", I.close);
-for (const button of [$("#desk-fb"), $("#setup-coach")]) {
-  button.insertAdjacentHTML("beforeend", I.chevronR);
-  button.addEventListener("click", openCoach);
-}
+$("#setup-coach").insertAdjacentHTML("beforeend", I.chevronR);
+$("#setup-coach").addEventListener("click", openCoach);
 for (const button of [$("#coach-close"), $("#coach-cancel")]) button.addEventListener("click", () => coachDialog.close());
 coachDialog.addEventListener("close", () => {
   if (!coachDialog.open) coachRequest?.abort();
@@ -4559,8 +4557,6 @@ function openLanguage() {
     })),
   });
 }
-$("#desk-lang-val").textContent = LANG_NAMES[langPref()];
-$("#desk-lang").addEventListener("click", openLanguage);
 $("#setup-lang").value = langPref();
 $("#setup-lang").addEventListener("change", (e) => setLang(e.target.value));
 let lastLightTheme = lightTheme();
@@ -4582,7 +4578,7 @@ const autoShareHost = () => (linuxServer ? state.linuxShare || linuxHost() : sta
 const shareHost = () => localStorage.getItem("shareHost") || autoShareHost();
 function renderShareHost() {
   $("#desk-share-val").textContent = shareHost();
-  if (windowsLocal) $("#desk-share").style.display = $("#desk-fb").style.display = linuxServer ? "" : "none"; // native: only Linux files and the Linux coach need these
+  $("#desk-share").hidden = $(".setup-coach").hidden = windowsLocal && !linuxServer;
 }
 // native Windows app: the Linux Domus listed next to this PC's sessions, reached over SSH (the local server keeps the tunnel)
 const LINUX_WORDS = { connected: t("Connected"), connecting: t("Connecting"), key: t("SSH key needed"), offline: t("Offline") };

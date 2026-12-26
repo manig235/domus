@@ -17,7 +17,7 @@ async function open(browser, locale, phone = false) {
   page.errors = [];
   page.on("pageerror", e => page.errors.push(e.message));
   // User data that happens to match dictionary keys must stay as it is.
-  const session = {name:"Files", agent:"claude", command:"claude", path:"~/Setup", activity:1, status:{state:"done"}};
+  const session = {name:"Files", agent:"claude", command:"claude", path:"~/Settings", activity:1, status:{state:"done"}};
   await page.route("**/*", route => {
     const {hostname, pathname:p} = new URL(route.request().url());
     if (hostname !== "domus.test") return route.abort();
@@ -25,7 +25,7 @@ async function open(browser, locale, phone = false) {
     if (p === "/api/sessions") return route.fulfill({json:{sessions:[session]}});
     if (p.endsWith("/tokens")) return route.fulfill({status:404, json:{detail:"No such session."}});
     if (p.endsWith("/chat")) return route.fulfill({json:{transcript:true, messages:[
-      {kind:"user", text:"Cancel"}, {kind:"assistant", text:"Done"}, {kind:"note", text:"Setup"}, {kind:"note", text:"Context compacted"}]}});
+      {kind:"user", text:"Cancel"}, {kind:"assistant", text:"Done"}, {kind:"note", text:"Settings"}, {kind:"note", text:"Context compacted"}]}});
     return route.fulfill({json:{tools:{}, profiles:[], claude:[], folders:[]}});
   });
   await page.addInitScript(() => {
@@ -41,8 +41,11 @@ async function open(browser, locale, phone = false) {
 async function expect(page, lang) {
   const ko = lang === "ko";
   assert.equal(await page.getAttribute("html", "lang"), lang);
-  assert.equal(await page.textContent("#setup-title"), ko ? "Domus 설정" : "Set up Domus");
-  assert.equal(await page.getAttribute("#btn-setup", "aria-label"), ko ? "설정" : "Setup");
+  const settings = ko ? "설정" : "Settings";
+  assert.equal(await page.textContent("#setup-title"), settings);
+  assert.equal(await page.textContent("#desk-setup"), settings);
+  assert.equal(await page.getAttribute("#btn-setup", "aria-label"), settings);
+  assert.equal(await page.getAttribute("#setup-close", "aria-label"), ko ? "설정 닫기" : "Close settings");
   assert.equal(await page.locator('.ds[data-name="Files"]:visible .badge').innerText(), ko ? "완료" : "Done");
   assert.equal(await page.locator('.ds[data-name="Files"]:visible .ds-main .label > span:not([class])').innerText(), "Files");
 }
@@ -78,10 +81,11 @@ async function checkKeys(page) {
     await checkKeys(en);
     assert.equal(await en.evaluate(() => tError("Folder not found: ~/x")), "Folder not found: ~/x");
 
-    // The sidebar row overrides the device language, and the choice survives a reload.
-    for (const [name, lang] of [["한국어", "ko"], ["English", "en"]]) {
-      await en.click("#desk-lang");
-      await Promise.all([en.waitForEvent("load"), en.locator("#menu-body .cell", {hasText:name}).click()]);
+    assert.deepEqual(await en.$$eval(".desk-foot > *", els => els.map(el => el.id)), ["desk-new", "desk-setup"]);
+    // Settings overrides the device language, and the choice survives a reload.
+    for (const lang of ["ko", "en"]) {
+      await en.click("#desk-setup");
+      await Promise.all([en.waitForEvent("load"), en.selectOption("#setup-lang", lang)]);
       await expect(en, lang);
       await en.reload();
       await expect(en, lang);
@@ -98,11 +102,11 @@ async function checkKeys(page) {
       assert.equal(await ko.evaluate(() => t("End “{name}”?", {name:"$& {name}"})), "“$& {name}” 세션을 종료할까요?");
       await ko.evaluate(() => { openSession("Files"); if (!desk.on) setView("chat"); });
       await ko.locator(".bubble.ai:visible").waitFor();
-      assert.deepEqual(await ko.locator(".chat-list:visible > *").allInnerTexts(), ["Cancel", "Done", "Setup", "컨텍스트를 압축했어요"]);
+      assert.deepEqual(await ko.locator(".chat-list:visible > *").allInnerTexts(), ["Cancel", "Done", "Settings", "컨텍스트를 압축했어요"]);
       await ko.evaluate(() => openTokenReport("Files"));
       await ko.getByText("세션을 찾을 수 없어요.").waitFor();
       await ko.click("#token-close");
-      if (phone) { // Setup has the setting too
+      if (phone) {
         await ko.evaluate(() => openSetup());
         await Promise.all([ko.waitForEvent("load"), ko.selectOption("#setup-lang", "en")]);
         assert.equal(await ko.getAttribute("html", "lang"), "en");

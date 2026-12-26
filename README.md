@@ -26,7 +26,7 @@ The preview is unsigned. Windows may show a publisher warning.
 Python and the terminal runtime are bundled. You can use the app without Conda, WSL, SSH, Tailscale
 or another computer. Live sessions end when you quit Domus, which asks first while any are running.
 Links to other sites open in your default browser, and a popped-out pane opens a second Domus window.
-**Open in browser** in the sidebar opens the same workspace in your browser instead. That private link
+**Open in browser** in **Settings** opens the same workspace in your browser instead. That private link
 grants access to your terminal. Keep it private.
 
 Domus checks GitHub Releases at startup and every 6 hours. When a newer Windows release exists, it shows
@@ -34,7 +34,7 @@ Domus checks GitHub Releases at startup and every 6 hours. When a newer Windows 
 
 ### Connect the Windows app to a Linux Domus
 
-If Domus also runs on a Linux server you can reach with SSH, select **Linux server** in the sidebar and
+If Domus also runs on a Linux server you can reach with SSH, select **Linux server** in **Settings** and
 enter the same destination you would give `ssh`: `user@host`, optionally with a port (`user@host:2222`).
 A host alias from `~/.ssh/config` also works. Domus runs Windows' built-in OpenSSH client in the background
 and forwards a local port to the server's Domus (port 8420 on its loopback), like VS Code Remote-SSH.
@@ -71,7 +71,7 @@ The Python distribution is called `domus-agents`. The separate `domus` package o
 PyPI is unrelated. If you prefer a source checkout, run `uv run domus` in the repository.
 See [Security](SECURITY.md) before using remote access.
 
-The browser opens automatically. Choose **New shell session** in Setup to get started
+The browser opens automatically. Choose **New shell session** in Settings to get started
 without an AI account. Run `domus doctor` to check which tools Domus can find.
 Use `--no-browser` to print the private link only. Opening that link grants terminal
 access as your operating system user until the server stops. Keep it private.
@@ -164,7 +164,7 @@ from agy's `cache/last_conversations.json`; past ones from `conversation_summari
 | Copy text | ⋯ → Screen text |
 
 **Language.** The interface is in English or Korean and follows your device. Change it with **Language · 언어**
-in the desktop sidebar, in Setup or in a session's ⋯ menu.
+in **Settings** or in a session's ⋯ menu.
 
 **Project names.** Set the optional project name when creating a new workspace or use the pencil
 beside a folder in the sidebar. Press Enter to save. Clearing a project name restores the path.
@@ -259,7 +259,7 @@ original groups where possible and splits the largest stack to fill any remainin
 
 You can drag a live session onto a specific pane. Each pane has Chat and Terminal views and its own composer: Enter sends, Shift+Enter adds a line, pasted or dropped images upload and show as chips.
 Alt+1–4 focuses a pane, Alt+L cycles the layout, Alt+T switches Chat/Terminal, Esc in an empty composer sends Esc.
-"Done" and "needs approval" events show as in-app toasts; Windows notifications are off until you turn them on in the sidebar.
+"Done" and "needs approval" events show as in-app toasts; Windows notifications are off until you turn them on in **Settings**.
 The top of the sidebar shows AI usage (`GET /api/usage`, every 60 s): per agent a 5-hour and a weekly gauge, each with
 its reset time (orange at 80%+). Claude is the active cswap account; Codex is the newest `rate_limits` reading in
 `~/.codex/sessions` (a window whose reset time has passed shows 0%); Gemini is the "Gemini Models" group of
@@ -333,7 +333,7 @@ Tests: `.venv/bin/python tests/check_windows.py` (runs the server, `wm`'s link a
 
 ## Optional prompt rewriting
 
-In agent Chat, click the sparkle button and choose a provider under **Setup → Auto-rewrite prompts**.
+In agent Chat, click the sparkle button and choose a provider under **Settings → Auto-rewrite prompts**.
 The setting starts off and applies across panes in this browser. Click the active sparkle to turn it off.
 Domus sends your draft to the selected Claude or Codex CLI (default account) or Gemini API on the host.
 This extra request may cost money. The edited prompt goes directly to the session without a review step.
@@ -346,8 +346,8 @@ A provider request already in progress may still finish.
 
 ## Language Coach
 
-Choose **Setup → Coach settings** on first launch or open **Language Coach** later
-from the desktop sidebar or phone menu. New browsers start with coaching off.
+Choose **Settings → Coach settings**, or **Language Coach**
+in a session's ⋯ menu. New browsers start with coaching off.
 Browsers that already enabled English feedback keep their previous settings.
 
 Choose a native language, concise or detailed feedback, and whether to translate

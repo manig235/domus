@@ -49,8 +49,8 @@ async function check(browser, phone, colorScheme) {
   };
   await page.clock.install();
   await page.goto("http://domus.test/");
-  const entry = phone ? "#setup-pcs" : "#desk-pcs";
-  if (phone) await page.click("#btn-setup");
+  const entry = "#setup-pcs";
+  await page.click(phone ? "#btn-setup" : "#desk-setup");
   await page.locator(entry, {hasText:"Auto · studio"}).waitFor();
   await page.clock.fastForward(11000);
   assert.deepEqual(probes, [base]);
@@ -89,7 +89,9 @@ async function check(browser, phone, colorScheme) {
   await page.click("#mac-save");
   await page.waitForSelector("#mac-dialog", {state:"hidden"});
   assert.equal(pcs[1].mac, "");
-  await page.click("#pcs-close");
+  if (phone) await page.keyboard.press("Escape");
+  else await page.click("#pcs-close");
+  await page.waitForSelector("#setup-pcs:focus");
   const closed = probes.length;
   await page.clock.fastForward(21000);
   assert.equal(probes.length, closed);

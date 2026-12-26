@@ -45,7 +45,7 @@
 <section class="view" id="view-home">
   <header class="topnav">
     <div class="title"><h1 class="wordmark"><img src="icon.svg" width="30" height="30" alt="">Domus</h1></div>
-    <button type="button" class="icon-btn" id="btn-setup" aria-label="Setup" title="Setup" aria-haspopup="dialog"></button>
+    <button type="button" class="icon-btn" id="btn-setup" aria-label="Settings" title="Settings" aria-haspopup="dialog"></button>
     <button type="button" class="icon-btn" id="btn-accounts" aria-label="Manage accounts" title="Manage accounts"></button>
     <button class="icon-btn" id="btn-files" aria-label="Shared files"></button>
     <button class="icon-btn" id="btn-refresh" aria-label="Refresh"></button>
@@ -131,17 +131,7 @@
     <div class="desk-list" id="desk-sessions"></div>
     <footer class="desk-foot">
       <button class="btn md solid primary block" id="desk-new"></button>
-      <button type="button" class="switch-row" id="desk-usage-report" aria-haspopup="dialog"><span>Usage</span></button>
-      <button type="button" class="switch-row" id="desk-notify" role="switch" aria-checked="false"><span>Windows notifications</span><i aria-hidden="true"></i></button>
-      <button type="button" class="switch-row" id="desk-linux" hidden><span>Linux server</span><b class="t-caption1" id="desk-linux-val">Off</b></button>
-      <button type="button" class="switch-row" id="desk-share"><span>Windows share</span><b class="t-caption1" id="desk-share-val"></b></button>
-      <button type="button" class="switch-row pcs-link" id="desk-pcs" aria-haspopup="dialog" hidden><span>Agent PC</span><b class="t-caption1"></b></button>
-      <button type="button" class="switch-row" id="desk-theme"><span>Theme</span><b class="t-caption1" id="desk-theme-val"></b></button>
-      <button type="button" class="switch-row" id="desk-lang" aria-haspopup="dialog"><span>Language · 언어</span><b class="t-caption1" id="desk-lang-val"></b></button>
-      <button type="button" class="switch-row coach-link" id="desk-fb" aria-haspopup="dialog"><span>Language Coach</span><b class="t-caption1" id="desk-coach-status">Off</b></button>
-      <button type="button" class="switch-row" id="desk-setup" aria-haspopup="dialog"><span>Setup</span></button>
-      <button type="button" class="switch-row" id="desk-browser" hidden><span>Open in browser</span></button>
-      <div class="t-caption1 desk-keys">Alt+1–4 pane · Alt+L layout · Alt+T chat/terminal · Esc in an empty box sends Esc</div>
+      <button type="button" class="switch-row" id="desk-setup" aria-haspopup="dialog"><span>Settings</span></button>
     </footer>
   </aside>
   <div class="desk-grip" id="desk-grip" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" title="Drag to resize · double-click to reset"></div>
@@ -257,23 +247,30 @@
 
 <dialog id="setup-dialog" aria-labelledby="setup-title" aria-describedby="setup-intro">
   <header class="account-head">
-    <h2 class="t-heading2" id="setup-title" tabindex="-1" autofocus>Set up Domus</h2>
-    <button type="button" class="icon-btn" id="setup-close" aria-label="Close setup"></button>
+    <h2 class="t-heading2" id="setup-title" tabindex="-1" autofocus>Settings</h2>
+    <button type="button" class="icon-btn" id="setup-close" aria-label="Close settings"></button>
   </header>
   <div class="setup-body t-body2">
-    <p class="setup-tagline">Many agents. One home.</p>
-    <p id="setup-intro">Start with a shell on the machine running Domus. Choose a folder, name your session, and select Create.</p>
-    <section class="setup-lang">
-      <label for="setup-lang" class="t-label1">Language · 언어</label>
-      <select class="sel" id="setup-lang">
-        <option value="system">System</option>
-        <option value="ko">한국어</option>
-        <option value="en">English</option>
-      </select>
-    </section>
+    <div class="setup-options">
+      <div class="switch-row">
+        <label for="setup-lang" class="t-label1">Language · 언어</label>
+        <select class="sel" id="setup-lang">
+          <option value="system">System</option>
+          <option value="ko">한국어</option>
+          <option value="en">English</option>
+        </select>
+      </div>
+      <button type="button" class="switch-row" id="desk-theme"><span>Theme</span><b class="t-caption1" id="desk-theme-val"></b></button>
+      <button type="button" class="switch-row" id="desk-usage-report" aria-haspopup="dialog"><span>Usage</span></button>
+      <button type="button" class="switch-row" id="desk-notify" role="switch" aria-checked="false"><span>Windows notifications</span><i aria-hidden="true"></i></button>
+      <button type="button" class="switch-row" id="desk-linux" hidden><span>Linux server</span><b class="t-caption1" id="desk-linux-val">Off</b></button>
+      <button type="button" class="switch-row" id="desk-share"><span>Windows share</span><b class="t-caption1" id="desk-share-val"></b></button>
+      <button type="button" class="switch-row" id="setup-pcs" aria-haspopup="dialog" hidden><span>Agent PC</span><b class="t-caption1"></b></button>
+      <button type="button" class="switch-row" id="desk-browser" hidden><span>Open in browser</span></button>
+    </div>
     <section class="setup-rewrite">
       <label for="rewrite-provider" class="t-label1">Auto-rewrite prompts</label>
-      <p id="rewrite-note">Before sending, the selected AI edits your Chat message for clarity in the same language. The edited version goes directly to your agent. This extra request uses the provider’s default account and may cost money. Applies to all panes in this browser.</p>
+      <p class="t-label2" id="rewrite-note">Before sending, the selected AI edits your Chat message for clarity in the same language. The edited version goes directly to your agent. This extra request uses the provider’s default account and may cost money. Applies to all panes in this browser.</p>
       <select id="rewrite-provider" aria-describedby="rewrite-note">
         <option value="">Off</option>
         <option value="claude">Claude CLI · Haiku</option>
@@ -281,12 +278,13 @@
         <option value="gemini">Gemini API · GEMINI_API_KEY</option>
       </select>
     </section>
-    <button type="button" class="switch-row pcs-link" id="setup-pcs" aria-haspopup="dialog" hidden><span>Agent PC</span><b class="t-caption1"></b></button>
     <section class="setup-coach" aria-labelledby="setup-coach-title">
       <h3 class="t-label1" id="setup-coach-title">Optional Language Coach</h3>
-      <p>Get English grammar notes and translations under your messages in Chat view.</p>
-      <button type="button" class="btn sm outlined assistive coach-link" id="setup-coach" aria-haspopup="dialog"><span>Coach settings</span><b class="t-caption1" id="setup-coach-status">Off</b></button>
+      <p class="t-label2">Get English grammar notes and translations under your messages in Chat view.</p>
+      <button type="button" class="btn sm outlined assistive" id="setup-coach" aria-haspopup="dialog"><span>Coach settings</span><b class="t-caption1" id="setup-coach-status">Off</b></button>
     </section>
+    <p class="setup-tagline">Many agents. One home.</p>
+    <p id="setup-intro">Start with a shell on the machine running Domus. Choose a folder, name your session, and select Create.</p>
     <section aria-labelledby="setup-tools-title">
       <h3 class="t-label1" id="setup-tools-title">Tools on the session host</h3>
       <p id="setup-status" role="status"></p>
@@ -300,6 +298,7 @@
       <h3 class="t-label1" id="setup-ssh-title">Optional remote host</h3>
       <p data-html>Install Domus and tmux on a remote Linux host. On the computer with OpenSSH, run <code>domus --ssh user@host</code> and open the private link it prints.</p>
     </section>
+    <div class="t-caption1 desk-keys">Alt+1–4 pane · Alt+L layout · Alt+T chat/terminal · Esc in an empty box sends Esc</div>
   </div>
   <footer class="setup-actions">
     <button type="button" class="btn md outlined assistive" id="setup-dismiss">Done</button>

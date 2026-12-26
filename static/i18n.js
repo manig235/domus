@@ -12,7 +12,7 @@ function setLang(pref) {
 
 const KO = {
   /* index.html */
-  "Setup": "설정",
+  "Settings": "설정",
   "Manage accounts": "계정 관리",
   "Shared files": "공유 파일",
   "Refresh": "새로고침",
@@ -79,8 +79,7 @@ const KO = {
   "Add profile": "프로필 추가",
   "Agent": "에이전트",
   "Profile name": "프로필 이름",
-  "Set up Domus": "Domus 설정",
-  "Close setup": "설정 닫기",
+  "Close settings": "설정 닫기",
   "Many agents. One home.": "여러 에이전트를 한곳에서.",
   "Start with a shell on the machine running Domus. Choose a folder, name your session, and select Create.":
     "Domus가 실행 중인 컴퓨터에서 셸부터 시작해 보세요. 폴더를 고르고 세션 이름을 정한 뒤 만들기를 누르면 돼요.",
@@ -189,8 +188,8 @@ const KO = {
   "Not detected": "없음",
   "Local Windows sessions use ConPTY.": "이 Windows PC의 세션은 ConPTY를 사용해요.",
   "tmux is available for shell sessions.": "tmux로 셸 세션을 사용할 수 있어요.",
-  "Install tmux on the session host, then reopen Setup to check again.": "세션 컴퓨터에 tmux를 설치한 뒤 설정을 다시 열어 주세요.",
-  "Tool status is unavailable. Reopen Setup to check again.": "도구 상태를 확인할 수 없어요. 설정을 다시 열어 주세요.",
+  "Install tmux on the session host, then reopen Settings to check again.": "세션 컴퓨터에 tmux를 설치한 뒤 설정을 다시 열어 주세요.",
+  "Tool status is unavailable. Reopen Settings to check again.": "도구 상태를 확인할 수 없어요. 설정을 다시 열어 주세요.",
   "Can't reach the server": "서버에 연결할 수 없어요",
   "Running": "실행 중",
   "Needs approval": "승인 필요",
@@ -290,7 +289,7 @@ const KO = {
   "Turn off auto-rewrite ({name})": "자동 다듬기 끄기 ({name})",
   "Set up AI prompt rewriting": "AI 프롬프트 다듬기 설정",
   "Rewriting with {name} · cancel": "{name}로 다듬는 중 · 취소",
-  "Rewrite failed. Your original draft was restored. Check Setup or turn auto-rewrite off.":
+  "Rewrite failed. Your original draft was restored. Check Settings or turn auto-rewrite off.":
     "다듬지 못해서 원래 메시지로 되돌렸어요. 설정을 확인하거나 자동 다듬기를 꺼 주세요.",
   "{n} queued · tap to edit": "{n}개 대기 중 · 탭해서 수정",
   "{n} queued · click to edit": "{n}개 대기 중 · 클릭해서 수정",

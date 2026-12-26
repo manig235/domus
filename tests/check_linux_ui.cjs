@@ -69,11 +69,17 @@ async function open(browser, viewport, opts = {}) {
     assert.equal(await page.getAttribute(`${side} .pc[data-pc="linux"] .dg-project`, "title"), "Open in File Explorer · ~/domus");
     assert.equal(await page.locator(`${side} .ds`).count(), 2, "the Linux server's Windows-PC session is left out");
     assert.equal(await page.textContent("#desk-linux-val"), "Connected");
+    await page.click("#desk-setup");
     assert.equal(await page.isVisible("#desk-share"), true);
-    assert.equal(await page.isVisible("#desk-fb"), true, "Language Coach row while a Linux server is set");
-    assert.equal(await page.textContent("#desk-coach-status"), "On", "follows the Linux server's coach choice");
+    assert.equal(await page.isVisible(".setup-coach"), true, "Language Coach row while a Linux server is set");
+    assert.equal(await page.textContent("#setup-coach-status"), "On", "follows the Linux server's coach choice");
     assert.equal(await page.textContent("#desk-share-val"), "100.64.0.7", "the Linux server's reported Tailscale IPv4");
     assert.equal(await page.isVisible("#desk-browser"), false, "only in Domus.exe's own window");
+    await page.click("#setup-coach");
+    await page.waitForSelector("#coach-dialog[open]");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#setup-coach:focus");
+    await page.click("#setup-close");
     await page.waitForFunction(() => document.querySelector("#desk-usage").textContent.includes("Linux server"));
     if (process.env.CAPTURE) await page.screenshot({path:process.env.CAPTURE + "/linux-sidebar.png"});
     // open the Linux session: chat and terminal go through the proxy
@@ -138,6 +144,7 @@ async function open(browser, viewport, opts = {}) {
     await page.evaluate(() => loadSessions());
     await page.waitForFunction(() => !document.querySelector('#desk-sessions .pc-off[role="status"]'));
     assert.equal(await page.textContent("#desk-linux-val"), "Connected");
+    await page.click("#desk-setup");
     // setting a server: the ssh destination goes to the local server as typed
     page.once("dialog", (d) => { assert.match(d.message(), /user@|me@my-server/); d.accept("me@other-box:2222"); });
     const setPost = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/linux-server"));
@@ -152,6 +159,16 @@ async function open(browser, viewport, opts = {}) {
     page.once("dialog", (d) => d.accept(""));
     await page.click("#desk-share");
     assert.equal(await page.textContent("#desk-share-val"), "100.64.0.7");
+    page.once("dialog", d => d.accept("bad host"));
+    await page.click("#desk-share");
+    await page.locator("#toast.show", {hasText:"Enter just a hostname or IP"}).waitFor();
+    assert.ok(await page.locator("#toast").evaluate(el => {
+      const {x, y, width, height} = el.getBoundingClientRect();
+      el.style.pointerEvents = "auto";
+      const above = el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      el.style.pointerEvents = "";
+      return above;
+    }), "toast above Settings");
     // clearing the server: no PC headers, the sidebar as before
     st.offline = false;
     page.once("dialog", (d) => d.accept(""));
@@ -159,6 +176,7 @@ async function open(browser, viewport, opts = {}) {
     await page.waitForFunction(() => !document.querySelector("#desk-sessions .pc"));
     assert.equal(await page.textContent("#desk-linux-val"), "Off");
     assert.equal(await page.isVisible("#desk-share"), false);
+    assert.equal(await page.isVisible(".setup-coach"), false);
     assert.equal(await page.locator(`${side} .dg-path`).first().textContent(), "Research");
     assert.deepEqual(errors, []);
 
@@ -167,6 +185,11 @@ async function open(browser, viewport, opts = {}) {
     await phone.page.waitForSelector('#sessions .pc[data-pc="linux"] .dg');
     assert.equal(await phone.page.locator("#sessions .pc").count(), 2);
     if (process.env.CAPTURE) await phone.page.screenshot({path:process.env.CAPTURE + "/linux-phone.png"});
+    await phone.page.click("#btn-setup");
+    assert.ok(await phone.page.isVisible(".setup-coach"));
+    for (const selector of ["#desk-notify", "#desk-share", ".desk-keys"]) {
+      assert.equal(await phone.page.isVisible(selector), false, selector);
+    }
     assert.deepEqual(phone.errors, []);
     console.log("Linux server sections, proxy routes, new session, offline and off state passed");
   } finally { await browser.close(); }

@@ -168,12 +168,14 @@ async function check(browser, phone, colorScheme) {
   empty = false;
   remote = false;
   await page.reload();
-  if (phone) await strip.tap();
-  else await page.click("#desk-usage-report");
+  await page.click(phone ? "#btn-setup" : "#desk-setup");
+  await page.click("#desk-usage-report");
   await bars.locator('[data-bucket="29"]').waitFor();
   assert.deepEqual(requests.at(-1), ["GET", "/api/usage/history", "30d"]);
-  await page.keyboard.press("Escape");
+  if (phone) await page.click("#usage-close");
+  else await page.keyboard.press("Escape");
   await dialog.waitFor({state:"hidden"});
+  await page.waitForSelector("#desk-usage-report:focus");
   assert.deepEqual(errors, []);
   await page.close();
 }
