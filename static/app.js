@@ -3,7 +3,13 @@
 /* ------------------------------------------------------------ basics */
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const coarse = matchMedia("(pointer: coarse)").matches;
+const iPad = navigator.maxTouchPoints > 1 && /Mac|iPad/.test(navigator.platform);
+const coarse = iPad || matchMedia("(pointer: coarse)").matches;
+if (iPad) {
+  document.body.classList.add("ipad");
+  // Prevent Safari zooming on focus below 16px. iOS still allows pinch zoom.
+  $('meta[name="viewport"]').content += ", maximum-scale=1";
+}
 const NAME_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const APP_TITLE = document.title;
 
@@ -139,10 +145,15 @@ function buzz() { if (navigator.vibrate) navigator.vibrate(8); }
 /* keep layout matched to the visible viewport (soft keyboard) */
 function setAppHeight() {
   const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  if (iPad) {
+    if (Math.abs((window.visualViewport?.scale || 1) - 1) > 0.01) return; // pinch-zoomed: the height says nothing about the keyboard
+    document.body.classList.toggle("kb", window.innerHeight - h > 150);
+  }
   document.documentElement.style.setProperty("--app-h", `${Math.round(h)}px`);
   window.scrollTo(0, 0);
 }
 (window.visualViewport || window).addEventListener("resize", setAppHeight);
+if (iPad) window.visualViewport?.addEventListener("scroll", setAppHeight);
 setAppHeight();
 
 /* ------------------------------------------------------------ toast */
@@ -1460,8 +1471,9 @@ class Sess {
     const c = this.el.compose;
     c.addEventListener("input", () => { this.grow(); this.saveDraft(); });
     c.addEventListener("keydown", (e) => {
-      if (e.isComposing) return;
-      if (e.key === "Enter" && !e.shiftKey && !coarse) { e.preventDefault(); this.sendCompose(true, this.mode === "chat" && (e.ctrlKey || e.metaKey)); }
+      if (e.isComposing || (iPad && e.keyCode === 229)) return; // Safari can end composition before Enter
+      const enterSends = iPad ? !document.body.classList.contains("kb") : !coarse;
+      if (e.key === "Enter" && !e.shiftKey && enterSends) { e.preventDefault(); this.sendCompose(true, this.mode === "chat" && (e.ctrlKey || e.metaKey)); }
       else if (e.key === "Escape" && this.desktop) {
         e.preventDefault();
         if (c.value || this.uploads.length) c.blur(); else this.sendInput("\x1b");
@@ -2531,7 +2543,6 @@ setIcon("#btn-sub-close", I.back);
 $("#btn-sub-close").addEventListener("click", closeSubView);
 $("#btn-sub-continue").addEventListener("click", (e) => continuePast(SUBV, e.currentTarget, openSession));
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#sub-view").hidden && !openSheetEl && !$("dialog[open]")) closeSubView(); });
-const sendInput = (d) => M.sendInput(d);
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
@@ -2546,19 +2557,24 @@ const KEYS = [
   ["←", "\x1b[D"], ["→", "\x1b[C"], ["Tab", "\t"], ["^C", "\x03"],
   ["1", "1"], ["2", "2"], ["3", "3"], ["/", "/"], ["^O", "\x0f"], ["^R", "\x12"],
 ];
-$("#keybar").innerHTML = KEYS.map(([label, , cls], i) => `<button class="key ${cls || ""}" data-key="${i}">${esc(label)}</button>`).join("");
 // keep focus (and the soft keyboard) in the composer while tapping keys
-for (const sel of ["#keybar", "#btn-send"]) {
-  $(sel).addEventListener("pointerdown", (e) => e.preventDefault());
-  $(sel).addEventListener("mousedown", (e) => e.preventDefault());
+function keepFocus(el) {
+  el.addEventListener("pointerdown", (e) => e.preventDefault());
+  el.addEventListener("mousedown", (e) => e.preventDefault());
 }
-$("#keybar").addEventListener("click", (e) => {
-  const k = e.target.closest("[data-key]");
-  if (!k) return;
-  buzz();
-  const seq = KEYS[+k.dataset.key][1];
-  if (seq === null) openShortcuts(); else sendInput(seq);
-});
+function bindKeybar(bar, s) {
+  bar.innerHTML = KEYS.map(([label, , cls], i) => `<button class="key ${cls || ""}" data-key="${i}">${esc(label)}</button>`).join("");
+  keepFocus(bar);
+  bar.addEventListener("click", (e) => {
+    const k = e.target.closest("[data-key]");
+    if (!k) return;
+    buzz();
+    const seq = KEYS[+k.dataset.key][1];
+    if (seq === null) openShortcuts(s); else s.sendInput(seq);
+  });
+}
+bindKeybar($("#keybar"), M);
+keepFocus($("#btn-send"));
 
 /* composer */
 // tap = send with Enter, hold = insert without Enter
@@ -2597,8 +2613,12 @@ async function shrinkImage(file) {
   } catch { return file; }
 }
 
-$("#btn-attach").addEventListener("click", () => $("#file-input").click());
-$("#file-input").addEventListener("change", (e) => { if (e.target.files.length) M.uploadFiles(e.target.files); e.target.value = ""; });
+function pickFiles(s) {
+  const input = $("#file-input");
+  input.onchange = () => { if (input.files.length) s.uploadFiles(input.files); input.value = ""; };
+  input.click();
+}
+$("#btn-attach").addEventListener("click", () => pickFiles(M));
 
 /* font size */
 function setFont(size) {
@@ -3048,11 +3068,11 @@ const SHORTCUTS = [
     [t("Toggle fast mode"), "⌥O", t("Fast mode on/off"), ["\x1bo"]],
   ]],
   [t("View"), [
-    [t("Transcript"), "", t("Your messages and agent replies"), () => {
-      if (M.mode !== "term") setView("term");
-      if (M.historyView) return M.exitScroll();
-      M.scrolled = true;
-      M.showTranscript();
+    [t("Transcript"), "", t("Your messages and agent replies"), (s) => {
+      if (s.mode !== "term") s.hooks.view("term");
+      if (s.historyView) return s.exitScroll();
+      s.scrolled = true;
+      s.showTranscript();
     }],
     [t("To-do list"), "^T", t("Show or hide Claude's task list"), ["\x14"]],
     [t("Help"), "?", t("Shortcut help (on an empty prompt)"), ["?"]],
@@ -3065,11 +3085,11 @@ const SHORTCUTS = [
   ]],
 ];
 
-function sendKeys(steps) {
-  steps.forEach((k, i) => setTimeout(() => sendInput(k), i * 160));
+function sendKeys(s, steps) {
+  steps.forEach((k, i) => setTimeout(() => s.sendInput(k), i * 160));
 }
 
-function openShortcuts() {
+function openShortcuts(s) {
   let n = 0;
   const flat = [];
   const body = SHORTCUTS.map(([group, list]) => `<div class="sc-group">${esc(group)}</div>${list.map(([label, keys, desc, seq]) => {
@@ -3083,7 +3103,7 @@ function openShortcuts() {
     buzz();
     closeSheet(true);
     const action = flat[+b.dataset.sc];
-    if (typeof action === "function") action(); else sendKeys(action);
+    if (typeof action === "function") action(s); else sendKeys(s, action);
   };
 }
 
@@ -3333,7 +3353,7 @@ async function pickSessionForShare() {
 const WIN = (/^[a-z0-9]{1,16}$/.exec(new URLSearchParams(location.search).get("win") || "") || [""])[0];
 const DESK_KEY = WIN ? `desk:${WIN}` : "desk";
 // a mouse means desktop; only a really narrow main window falls back to the phone UI (a popped-out pane never does)
-const deskMQ = matchMedia(WIN ? "(pointer: fine)" : "(min-width: 640px) and (pointer: fine)");
+const deskMQ = matchMedia(iPad ? "(min-width: 700px)" : WIN ? "(pointer: fine)" : "(min-width: 640px) and (pointer: fine)");
 const PRESETS = [1, 2, 4];
 const AGENTS = ["claude", "codex", "gemini"];
 const STACK_MIME = "application/x-domus-stack";
@@ -3421,9 +3441,11 @@ function buildDesk() {
         <button type="button" class="term-status"><span class="dot"></span><span></span></button>
       </div>
       <div class="up-chips" hidden></div>
+      ${iPad ? '<div class="keybar" hidden></div>' : ""}
       <div class="cache-note t-caption1"></div>
       <div class="composer">
-        <div class="field-dark"><textarea rows="1" placeholder="${t("Message · Enter sends, Shift+Enter newline")}" autocomplete="off" aria-label="${t("Message for pane {n}", { n: i + 1 })}"></textarea></div>
+        ${iPad ? `<button type="button" class="icon-btn" data-attach aria-label="${t("Attach image or file")}">${I.clip}</button>` : ""}
+        <div class="field-dark"><textarea rows="1" placeholder="${iPad ? t("Message…") : t("Message · Enter sends, Shift+Enter newline")}" autocomplete="off" aria-label="${t("Message for pane {n}", { n: i + 1 })}"></textarea></div>
         <button type="button" class="icon-btn solid" data-go aria-label="${t("Send")}">${I.send}</button>
       </div>`;
     const q = (s) => $(s, root);
@@ -3452,6 +3474,10 @@ function buildDesk() {
     q("[data-stack]").addEventListener("click", (e) => openStack(p, e.currentTarget));
     q(".tokens").addEventListener("click", () => openTokenReport(p.s.name));
     p.s.loadDraft();
+    if (iPad) {
+      bindKeybar(q(".keybar"), p.s);
+      q("[data-attach]").addEventListener("click", () => pickFiles(p.s));
+    }
     q("[data-go]").addEventListener("click", () => { p.s.sendCompose(true); p.s.el.compose.focus(); });
     q(".seg").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) setPaneMode(p, b.dataset.mode); });
     q("[data-x]").addEventListener("click", () => assignPane(p, null));
@@ -3532,6 +3558,7 @@ function showPane(p) {
   $(".composer", p.root).hidden = $(".seg", p.root).hidden = !!s.past; // read-only
   s.el.compose.disabled = !s.name;
   $("[data-go]", p.root).disabled = !s.name;
+  if (iPad) $(".keybar", p.root).hidden = $("[data-attach]", p.root).disabled = !s.name;
   $("[data-x]", p.root).disabled = $("[data-pop]", p.root).disabled = !(s.name || s.past);
   p.root.querySelectorAll("[data-mode]").forEach((b) => { b.disabled = !s.name; });
   setPaneMode(p, s.mode);
@@ -3554,7 +3581,7 @@ function popOut(p) {
 }
 
 // A drag that ends outside this window, dropped on nothing, tears the session off into its own window.
-const droppedOutside = (e) => e.dataTransfer?.dropEffect === "none" && (e.screenX || e.screenY) &&
+const droppedOutside = (e) => !iPad && e.dataTransfer?.dropEffect === "none" && (e.screenX || e.screenY) &&
   (e.screenX < window.screenX || e.screenY < window.screenY || e.screenX >= window.screenX + window.outerWidth || e.screenY >= window.screenY + window.outerHeight);
 
 const entryLabel = (x) => x.name || x.past.title || x.past.id;
@@ -3685,7 +3712,7 @@ function placeIn(p, name, mode) {
   if (!NAME_RE.test(bare(name || ""))) return;
   if (p.s.name !== name) assignPane(p, name, mode);
   else if (mode && mode !== p.s.mode) setPaneMode(p, mode);
-  focusPane(p.i, true);
+  focusPane(p.i, !iPad);
 }
 
 function sessionTarget() {

@@ -49,6 +49,11 @@ After a change, finish the whole loop without asking. Why: the user once had to 
   - `android/` is a WebView wrapper with no Gradle. `build.sh` runs javac → d8 → aapt2 → apksigner, with the JDK at `~/.local/jdk`.
   - Keep `release.keystore`, or updates won't install over the old app.
   - When no VPN is up, the APK sends Tailscale's CONNECT_VPN broadcast (foreground only).
+- **iPad** (user request 2026-12-27): no native app (that needs a Mac and a paid Apple account); the Home Screen web app uses the desktop panes with touch additions, all behind `iPad` in `app.js` and `body.ipad` in `app.css`. Below 700px (Split View) it falls back to the phone UI.
+  - iPadOS reports itself as a Mac, so it is detected by touch points. Android tablets keep the phone UI.
+  - Enter sends only while no soft keyboard shows (`body.kb`), because then a hardware keyboard is in use.
+  - No alerts while the app is closed: iOS needs Web Push for that, which is not built.
+  - Playwright can't show the iOS keyboard, so check keyboard changes on a real iPad.
 - **Notifications:** the user chose in-app APK alerts over Telegram, and wants them only for "response finished" and "waiting for permission". The path is:
   1. Stop and Notification(permission_prompt) hooks in `~/.claude/settings.json` run `notify_hook.py` (tmux only).
   2. The hook sends POST `/api/notify` (loopback only).
