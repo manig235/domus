@@ -4,9 +4,11 @@
 The script only carries replies between them, word for word. It stops when all three agree or after ROUNDS rounds, then
 Claude writes the verdict and the whole debate is saved to the Files view. Turns raise no alert; the verdict does.
 """
+import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -125,14 +127,18 @@ def save(filename: str, text: str) -> str:
 
 
 def main() -> None:
-    question = " ".join(sys.argv[1:]).strip()
-    if not question or question in ("-h", "--help"):
-        sys.exit(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--name", default=time.strftime("debate-%m%d-%H%M%S"), help="prefix of the three session names")
+    parser.add_argument("question", nargs="+")
+    args = parser.parse_args()
+    question = " ".join(args.question)
+    for sig in (signal.SIGHUP, signal.SIGTERM):  # its session was ended: still run the cleanup below
+        signal.signal(sig, lambda *_: sys.exit(1))
     names: dict[str, str] = {}
     log = [f"# Debate\n\n{question}"]
     try:
         for agent, (_, model) in DEBATERS.items():
-            name = f"debate-{time.strftime('%m%d-%H%M%S')}-{agent}"
+            name = f"{args.name}-{agent}"
             call("/sessions", {"name": name, "dir": os.getcwd(), "account": "auto" if agent == "claude" else agent,
                                "model": model, "effort": "medium"})
             names[agent] = name

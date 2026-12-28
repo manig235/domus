@@ -44,8 +44,29 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(server.HTTPException):
                 server.api_create(server.NewSession(name="../escape", account="shell", auto_folder=True))
 
+    def test_debate(self):
+        def start(**kw):
+            return server.api_create(server.NewSession(**{"name": "d", "account": "debate", "question": "a; $(b) 'c'?", **kw}))
+        with patch.object(server, "HOME", self.root):
+            self.assertEqual(start(auto_folder=True), {"name": "d", "debaters": ["d-claude", "d-codex", "d-gemini"]})
+            args = self.tmux.call_args.args
+            self.assertIn(str(self.root / "Domus" / "debates"), args)
+            script = shlex.split(args[10].split(" || ")[0])
+            self.assertEqual(script[1:], [str(server.DEBATE), "--name", "d", "--", "a; $(b) 'c'?"])
+            start(auto_folder=True)  # the same folder again, so it is trusted only once
+            self.assertIn(str(self.root / "Domus" / "debates"), self.tmux.call_args.args)
+            self.tmux.reset_mock()
+            for bad in ({"question": "  "}, {"name": "x" * 34}, {"dir": "~/missing"}, {"dir": "/etc"}):
+                with self.assertRaises(server.HTTPException, msg=bad):
+                    start(**bad)
+            with patch.object(server, "session_exists", side_effect=lambda n: n == "d-codex"), self.assertRaises(server.HTTPException):
+                start(auto_folder=True)
+            with patch.object(server, "WINDOWS", True), self.assertRaises(server.HTTPException):
+                start(auto_folder=True)
+            self.tmux.assert_not_called()
+
     def test_crud_retains_credentials_and_resolves_metadata(self):
-        self.assertEqual(server.api_profiles(), {"profiles": [self.codex, self.gemini], "claude": self.claude})
+        self.assertEqual(server.api_profiles(), {"profiles": [self.codex, self.gemini], "claude": self.claude, "debate": True})
         self.assertEqual(self.codex["label"], "Codex work")
         pid = self.codex["id"]
         cfg = server.profile_home(pid)

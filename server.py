@@ -24,6 +24,7 @@ import sqlite3
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -601,7 +602,7 @@ class NewProfile(ProfileLabel):
 
 @app.get("/api/profiles")
 def api_profiles():
-    return {"profiles": list_profiles(), "claude": cswap_accounts()}
+    return {"profiles": list_profiles(), "claude": cswap_accounts(), "debate": not WINDOWS and DEBATE.is_file()}
 
 
 @app.post("/api/profiles")
@@ -900,15 +901,49 @@ class NewSession(BaseModel):
     name: str
     auto_folder: bool = False
     dir: str = "~"
-    account: str = "auto"  # "auto" | "<slot number>" | "codex" | "gemini" | "shell"
+    account: str = "auto"  # "auto" | "<slot number>" | "codex" | "gemini" | "shell" | "debate"
+    question: str = Field("", max_length=4000)  # debate only
     resume: str = ""       # id of a past conversation (see /api/history) to continue
     model: str = ""        # one of MODELS[agent]; "" = default
     effort: str = ""       # one of EFFORTS (not shell); "" = default
     profile: str = ""      # isolated Codex or Gemini profile ID, or "" for the existing CLI credentials
 
 
+DEBATE = Path(__file__).resolve().parent / "debate.py"  # not in the PyPI package, which has no status hooks
+
+
+def start_debate(body: NewSession) -> dict:
+    """Run debate.py in a session of its own. It opens <name>-claude, -codex and -gemini; ending it stops the debate."""
+    if WINDOWS or not DEBATE.is_file():
+        raise HTTPException(400, "Debates need Domus on Linux, run from its source checkout.")
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(400, "Write a question to debate.")
+    names = [body.name] + [f"{body.name}-{agent}" for agent in ("claude", "codex", "gemini")]
+    if not all(NAME_RE.fullmatch(n) for n in names):
+        raise HTTPException(400, "Use letters, numbers, - or _ (max 33 for a debate).")
+    if taken := next((n for n in names if session_exists(n)), None):
+        raise HTTPException(409, f"A session named {taken} already exists.")
+    for agent in ("claude", "codex", "gemini"):
+        agent_executable(agent)
+    if body.auto_folder:  # one folder for all debates: the CLIs ask to trust each new one
+        folder = HOME / "Domus" / "debates"
+        folder.mkdir(parents=True, exist_ok=True)
+    else:
+        folder = home_path(body.dir)
+        if not folder.is_dir():
+            raise HTTPException(400, f"Folder not found: {body.dir}")
+    # closes when the debate ends; stays open to show an error
+    command = shlex.join([sys.executable, str(DEBATE), "--name", body.name, "--", question]) + f" || {login_shell()}"
+    tmux("new-session", "-d", "-s", body.name, "-c", str(folder), "-x", "120", "-y", "40", command,
+         ";", "set-option", "-t", f"={body.name}:", "@agent", "shell")
+    return {"name": body.name, "debaters": names[1:]}
+
+
 @app.post("/api/sessions")
 def api_create(body: NewSession):
+    if body.account == "debate":
+        return start_debate(body)
     if not NAME_RE.fullmatch(body.name):
         raise HTTPException(400, "Use letters, numbers, - or _ (max 40).")
     if session_exists(body.name):
