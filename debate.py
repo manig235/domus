@@ -153,7 +153,7 @@ def main() -> None:
                                           for a, r in replies.items()), flush=True)
             if n > 1 and all(map(agrees, replies.values())):
                 break
-        tmux("set-option", "-u", "-t", f"={names['claude']}:", "@quiet")  # its verdict is the one alert
+        tmux("set-option", "-t", f"={names['claude']}:", "@quiet", "0")  # its verdict is the one alert
         verdict = ask(names, {"claude": VERDICT.format(others=others(replies, "claude"))})["claude"]
         log.insert(1, f"# Verdict\n\n{verdict}")
         print(f"\n{verdict}\n")
@@ -162,7 +162,7 @@ def main() -> None:
         sys.exit(1)
     finally:
         for name in names.values():  # the sessions stay open for follow-ups, with normal alerts
-            subprocess.run(["tmux", "set-option", "-u", "-t", f"={name}:", "@quiet"], capture_output=True)
+            subprocess.run(["tmux", "set-option", "-t", f"={name}:", "@quiet", "0"], capture_output=True)
         if len(log) > 1:
             print("Saved in Files:", save(time.strftime("%y%m%d_Debate_%H%M%S.md"), "\n\n".join(log) + "\n"))
 

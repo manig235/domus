@@ -285,6 +285,7 @@ def list_sessions() -> list[dict]:
             "profileLabel": labels.get(profile, "") if labels else "",
             "away": away == "1",
             "quiet": quiet == "1",  # set by debate.py: a finished turn raises no alert
+            "debate": bool(quiet),  # "0" once the debate is over
             "pid": int(pid or 0),
         })
     sessions.sort(key=lambda s: s["activity"], reverse=True)
@@ -2088,6 +2089,8 @@ def api_chat(name: str, since: str = "", fb: int = 0, coach: str = "", transcrip
     if not pane:
         raise HTTPException(404, "No such session.")
     path = transcript_for(pane)
+    if pane.get("debate"):
+        fb = 0  # the script wrote these messages, not the user: nothing for the Language Coach
     if transcript:
         return chat_response(path, pane["agent"], "", None, transcript_only=True)
     r = chat_response(path, pane["agent"], since, None if pane.get("host") else shown_status(pane), fb, True, coach)
