@@ -29,14 +29,14 @@ async function check(browser, phone) {
         await new Promise(resolve => setTimeout(resolve, 100));
         if (posts.length === 1) return route.fulfill({status:409,json:{detail:"A session named test already exists."}});
         const {name} = posts.at(-1);
-        created = {name, debaters:["claude","codex","gemini"].map(a => name + "-" + a)};
+        created = {name, debaters:["main","claude","codex","gemini"].map(a => name + "-" + a)};
         return route.fulfill({json:created});
       }
       if (rows) return route.fulfill({json:{sessions:rows}});
       const sessions = [live("old"), live("taken-codex")];
       if (created) {
         sessions.push(live(created.name, "shell"));
-        if (created.name !== "failed") for (const name of created.debaters.slice(0, ++polls)) sessions.push(live(name, name.split("-").pop()));
+        if (created.name !== "failed") for (const name of created.debaters.slice(0, ++polls)) sessions.push(live(name, name.split("-").pop().replace("main", "claude")));
       }
       return route.fulfill({json:{sessions}});
     }
@@ -106,7 +106,7 @@ async function check(browser, phone) {
   assert.equal(posts.length, 1);
   assert.equal(await q.inputValue(), question);
   await create.dblclick();
-  await page.waitForFunction(name => (desk.on ? desk.panes[0].s : M).name === name, pre + "layout-claude");
+  await page.waitForFunction(name => (desk.on ? desk.panes[0].s : M).name === name, pre + "layout-main");
   assert.equal(posts.length, 2);
   assert.deepEqual(posts[1], {name:"layout", account:"debate", question, auto_folder:true, dir:phone ? "~" : "~/project"});
   if (!phone) {
@@ -122,8 +122,9 @@ async function check(browser, phone) {
   const member = (agent, state) => ({...live(agent === "shell" ? "layout" : "layout-"+agent, agent),
     debate:"layout", status:{state}});
   const runner = member("shell"), claude = member("claude","done"), codex = member("codex","waiting"), gemini = member("gemini","running");
+  const main = {...claude, name:"layout-main"}; // same agent as Claude, listed first
   const old = live("old"), other = {...live("notes"), debate:""};
-  rows = [old, runner, other, gemini, codex, claude];
+  rows = [old, runner, other, gemini, codex, claude, main];
   for (const s of rows) s.path = "~/project";
   const refresh = () => page.evaluate(() => loadSessions());
   await refresh();
@@ -132,17 +133,17 @@ async function check(browser, phone) {
   const children = list.locator(".debaters .ds"), labels = children.locator(".label > span:nth-child(2)");
   const panes = () => page.evaluate(() => desk.panes.slice(0,desk.preset).map(p => p.s.name));
   assert.deepEqual(await list.locator(".ds, [data-debate]").evaluateAll(els => els.map(e => e.dataset.name || e.dataset.debate)),
-    ["old","layout","layout-claude","layout-codex","layout-gemini","layout","notes"].map(n => pre+n));
-  assert.deepEqual(await labels.allTextContents(), ["Claude","Codex","Gemini",phone ? "진행 상황" : "Progress"]);
-  assert.equal(await children.first().locator("[data-open]").getAttribute("aria-label"), "layout-claude");
+    ["old","layout","layout-main","layout-claude","layout-codex","layout-gemini","layout","notes"].map(n => pre+n));
+  assert.deepEqual(await labels.allTextContents(), phone ? ["메인","Claude","Codex","Gemini","진행 상황"] : ["Main","Claude","Codex","Gemini","Progress"]);
+  assert.equal(await children.first().locator("[data-open]").getAttribute("aria-label"), "layout-main");
   assert.equal(await list.locator(".dg > .ds").count(), 2);
   assert.equal(await parent.locator(".badge.cautionary").count(), 1);
-  await children.nth(1).locator("[data-rename]").click();
+  await children.nth(2).locator("[data-rename]").click();
   await list.locator(".inline-edit").fill("review");
   await list.locator(".inline-edit").press("Enter");
   await list.locator(`[data-name="${pre}review"]`).waitFor();
-  assert.equal(await labels.nth(1).innerText(), "review");
-  await children.nth(1).locator("[data-more]").click();
+  assert.equal(await labels.nth(2).innerText(), "review");
+  await children.nth(2).locator("[data-more]").click();
   await page.waitForSelector("#sheet-menu.open");
   assert.equal(await page.innerText("#menu-title"), pre+"review");
   await page.evaluate(() => closeSheet());
@@ -155,7 +156,7 @@ async function check(browser, phone) {
   await fold.click();
   assert.equal(await children.count(), 0);
   assert.ok(await parent.evaluate(e => e.classList.contains("alert")));
-  if (!phone) assert.deepEqual(await parent.locator(".brand").allTextContents(), ["1","2","3"]);
+  if (!phone) assert.deepEqual(await parent.locator(".brand").allTextContents(), ["1","2","3","4"]);
   await shot("folded");
   await page.reload();
   await fold.waitFor();
@@ -163,9 +164,9 @@ async function check(browser, phone) {
   if (!phone) await page.evaluate(() => setPreset(1));
   await heading.click();
   if (phone) {
-    assert.equal(await children.count(), 4);
+    assert.equal(await children.count(), 5);
     await heading.click();
-  } else assert.deepEqual(await panes(), ["linux:layout-claude","linux:review","linux:layout-gemini"]);
+  } else assert.deepEqual(await panes(), ["linux:layout-main","linux:layout-claude","linux:review","linux:layout-gemini"]);
   assert.equal(await children.count(), 0);
   await fold.click();
   codex.status.state = gemini.status.state = "done";

@@ -914,13 +914,13 @@ DEBATE = Path(__file__).resolve().parent / "debate.py"  # not in the PyPI packag
 
 
 def start_debate(body: NewSession) -> dict:
-    """Run debate.py in a session of its own. It opens <name>-claude, -codex and -gemini; ending it stops the debate."""
+    """Run debate.py in a session of its own. It opens <name>-main, -claude, -codex and -gemini; ending it stops the debate."""
     if WINDOWS or not DEBATE.is_file():
         raise HTTPException(400, "Debates need Domus on Linux, run from its source checkout.")
     question = body.question.strip()
     if not question:
         raise HTTPException(400, "Write a question to debate.")
-    names = [body.name] + [f"{body.name}-{agent}" for agent in ("claude", "codex", "gemini")]
+    names = [body.name] + [f"{body.name}-{agent}" for agent in ("main", "claude", "codex", "gemini")]
     if not all(NAME_RE.fullmatch(n) for n in names):
         raise HTTPException(400, "Use letters, numbers, - or _ (max 33 for a debate).")
     if taken := next((n for n in names if session_exists(n)), None):

@@ -48,7 +48,7 @@ class Profiles(unittest.TestCase):
         def start(**kw):
             return server.api_create(server.NewSession(**{"name": "d", "account": "debate", "question": "a; $(b) 'c'?", **kw}))
         with patch.object(server, "HOME", self.root):
-            self.assertEqual(start(auto_folder=True), {"name": "d", "debaters": ["d-claude", "d-codex", "d-gemini"]})
+            self.assertEqual(start(auto_folder=True), {"name": "d", "debaters": ["d-main", "d-claude", "d-codex", "d-gemini"]})
             args = self.tmux.call_args.args
             self.assertIn(str(self.root / "Domus" / "debates"), args)
             script = shlex.split(args[10].split(" || ")[0])

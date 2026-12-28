@@ -1,4 +1,4 @@
-"""debate.py: prompt detection, stances, the turn wait and a Domus restart. No model, server or tmux: python3 tests/check_debate.py"""
+"""debate.py: prompt detection, Main's decision, the turn wait and a Domus restart. No model, server or tmux: python3 tests/check_debate.py"""
 import io
 import sys
 from pathlib import Path
@@ -15,8 +15,10 @@ assert not debate.ready("> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navig
 assert not debate.ready("Do you want to proceed?\n❯ 1. Yes\n  2. No\n Esc to cancel")
 assert not debate.ready("") and not debate.ready("user@host:~$ ")
 
-assert debate.agrees("text\n\nSTANCE: AGREE") and debate.agrees("**STANCE: AGREE**\n") and debate.agrees("STANCE: **AGREE**")
-assert not debate.agrees("STANCE: DISAGREE") and not debate.agrees("I agree") and not debate.agrees("STANCE: AGREE" + "x" * 80)
+assert debate.decision("Summary\n\nNEXT: CONTINUE") == ("Summary", True)
+assert debate.decision("Verdict\n**NEXT: FINISH**\n") == ("Verdict", False)
+assert debate.decision("No line at all") == ("No line at all", False)  # never loops on a missing line
+assert debate.decision("NEXT: CONTINUE was wrong, so I finish") == ("NEXT: CONTINUE was wrong, so I finish", False)
 
 assert debate.others({"claude": "a", "codex": "b"}, "claude") == "## Codex\nb"
 
@@ -45,9 +47,17 @@ clock = iter(range(105, 1000, 5))
 running = ({"state": "running", "ts": 101}, done)
 now, asked = iter([(None, done), running, running, running, (None, done)]), []
 with patch.object(debate, "call", lambda p, *_: asked.append(p) or call(p)), patch.object(debate.time, "sleep"), \
+        patch.object(debate, "screen", return_value="❯ "), \
         patch.object(debate.time, "time", side_effect=lambda: next(clock)):
     assert debate.reply("s", 1, 100) == "second"
 assert asked.count("/sessions") == 5 and asked.count("/sessions/s/chat?transcript=1") == 1, asked
+
+# a question to the user keeps the turn open for hours, also when a restart forgot that it is waiting
+clock, screens = iter(range(0, 10**7, 600)), iter(["❯ 1. Yes\n  2. No\n Enter to select · Esc to cancel"] * 9 + ["❯ "])
+now = iter([({"state": "waiting", "ts": 1}, done)] * 9 + [(None, done)] * 10)
+with patch.object(debate, "call", call), patch.object(debate.time, "sleep"), \
+        patch.object(debate, "screen", side_effect=lambda _: next(screens)), patch.object(debate.time, "time", side_effect=lambda: next(clock)):
+    assert debate.reply("s", 1, 0) == "second"
 
 refused, cut = debate.urllib.error.URLError(ConnectionRefusedError(111)), ConnectionResetError(104)
 for body, errors, tries in ((None, [refused, cut], 3), ({}, [refused], 2), ({}, [cut], 1)):

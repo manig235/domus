@@ -928,7 +928,7 @@ const baseName = (p) => p.replaceAll("\\", "/").replace(/\/+$/, "").split("/").p
 
 function nameTaken(name, pc, debate) {
   const key = (pc ? LX : "") + name;
-  return sessionInfo(key) || (debate && AGENTS.some(agent => sessionInfo(key + "-" + agent)));
+  return sessionInfo(key) || (debate && ["main", ...AGENTS].some(agent => sessionInfo(key + "-" + agent)));
 }
 
 function uniqueName(n, pc = form.pc, debate = false) {
@@ -979,7 +979,7 @@ $("#agent-opts").addEventListener("click", (e) => {
 });
 
 const AGENT_HINT = {
-  debate: t("Claude, Codex and Antigravity debate for up to 3 rounds, using quota on all three. You’ll get one alert with the verdict."),
+  debate: t("Claude, Codex and Antigravity debate for up to 5 rounds, using quota on all three. A neutral Main session sums up each round. You’ll get an alert with the verdict, or when Main needs your answer."),
   claude: t("Uses your Claude CLI login."), codex: t("Runs Codex CLI."), gemini: t("Runs Antigravity CLI (agy)."), shell: t("A plain login shell, no agent.") };
 
 function renderAccountChips() {
@@ -4492,8 +4492,9 @@ function renderDesk() {
 
 const foldedDebates = () => loadJSON("deskDebates", []);
 const debateKey = s => (s.pc ? LX : "") + s.debate;
-const debateOrder = ["claude", "codex", "gemini", "shell"];
-const byAgent = (a, b) => debateOrder.indexOf(a.agent) - debateOrder.indexOf(b.agent);
+const isMain = s => bare(s.name) === s.debate + "-main"; // the moderator
+const debateRank = s => isMain(s) ? -1 : ["claude", "codex", "gemini", "shell"].indexOf(s.agent);
+const byAgent = (a, b) => debateRank(a) - debateRank(b);
 
 function groupsHTML(shown, pastShown, phone) {
   const drag = phone ? "" : ' draggable="true"';
@@ -4503,7 +4504,7 @@ function groupsHTML(shown, pastShown, phone) {
     const agent = agentOf(s);
     const st = agent && agent !== "shell" ? s.status : null;
     const name = bare(s.name);
-    const label = !s.debate ? name : agent === "shell" ? t("Progress") :
+    const label = !s.debate ? name : agent === "shell" ? t("Progress") : isMain(s) ? t("Main") :
       name === s.debate + "-" + agent ? AGENT_NAMES[agent] : name;
     const full = s.debate ? ` title="${esc(name)}" aria-label="${esc(name)}"` : "";
     const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? t("{n} attached", { n: s.attached }) : t("Attached")}</span>` : "";
