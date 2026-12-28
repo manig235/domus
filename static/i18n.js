@@ -264,6 +264,7 @@ const KO = {
   "Write a question to debate.": "토론할 질문을 입력하세요.",
   "Use letters, numbers, - or _ (max 33 for a debate).": "영문, 숫자, -, _만 쓸 수 있어요 (토론은 최대 33자).",
   "Debate": "토론",
+  "Progress": "진행 상황",
   "Question": "질문",
   "Uses ~/Domus/debates": "~/Domus/debates 폴더를 사용해요",
   "Letters, numbers, - and _ only (max 33).": "영문, 숫자, -, _만 쓸 수 있어요 (최대 33자).",

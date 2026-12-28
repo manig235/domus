@@ -11,13 +11,18 @@ async function check(browser, phone) {
   const pre = phone ? "" : "linux:", api = phone ? "/api" : "/api/linux";
   const question = "Should we keep the current layout?\nConsider phone and desktop use.";
   const live = (name, agent = "claude") => ({name, agent, command:agent, path:name.startsWith("layout") ? "~/Domus/debates" : "~/project", activity:Math.floor(Date.now()/1000)});
-  let available = true, created, polls = 0;
+  let available = true, created, rows, polls = 0;
   page.on("pageerror", e => errors.push(e.message));
   await page.route("**/*", async route => {
     const req = route.request(), {hostname, pathname:p} = new URL(req.url());
     if (hostname !== "domus.test") return route.abort();
     if (!p.startsWith("/api/")) return route.fulfill({path:path.join(__dirname, "../static", p === "/" ? "index.html" : p)});
     if (p === api + "/profiles") return route.fulfill({json:{profiles:[], claude:[], debate:available}});
+    if (p.endsWith("/rename")) {
+      assert.equal(p, api + "/sessions/layout-codex/rename");
+      rows.find(s => s.agent === "codex").name = req.postDataJSON().name;
+      return route.fulfill({json:{}});
+    }
     if (p === api + "/sessions") {
       if (req.method() === "POST") {
         posts.push(req.postDataJSON());
@@ -27,6 +32,7 @@ async function check(browser, phone) {
         created = {name, debaters:["claude","codex","gemini"].map(a => name + "-" + a)};
         return route.fulfill({json:created});
       }
+      if (rows) return route.fulfill({json:{sessions:rows}});
       const sessions = [live("old"), live("taken-codex")];
       if (created) {
         sessions.push(live(created.name, "shell"));
@@ -112,6 +118,78 @@ async function check(browser, phone) {
   await page.waitForTimeout(400);
   await shot("result");
   if (phone) await page.evaluate(() => goHome());
+
+  const member = (agent, state) => ({...live(agent === "shell" ? "layout" : "layout-"+agent, agent),
+    debate:"layout", status:{state}});
+  const runner = member("shell"), claude = member("claude","done"), codex = member("codex","waiting"), gemini = member("gemini","running");
+  const old = live("old"), other = {...live("notes"), debate:""};
+  rows = [old, runner, other, gemini, codex, claude];
+  for (const s of rows) s.path = "~/project";
+  const refresh = () => page.evaluate(() => loadSessions());
+  await refresh();
+  const list = page.locator(phone ? "#sessions" : "#desk-sessions");
+  const parent = list.locator("[data-debate]"), fold = parent.locator(".dg-toggle"), heading = parent.locator(".ds-main");
+  const children = list.locator(".debaters .ds"), labels = children.locator(".label > span:nth-child(2)");
+  const panes = () => page.evaluate(() => desk.panes.slice(0,desk.preset).map(p => p.s.name));
+  assert.deepEqual(await list.locator(".ds, [data-debate]").evaluateAll(els => els.map(e => e.dataset.name || e.dataset.debate)),
+    ["old","layout","layout-claude","layout-codex","layout-gemini","layout","notes"].map(n => pre+n));
+  assert.deepEqual(await labels.allTextContents(), ["Claude","Codex","Gemini",phone ? "진행 상황" : "Progress"]);
+  assert.equal(await children.first().locator("[data-open]").getAttribute("aria-label"), "layout-claude");
+  assert.equal(await list.locator(".dg > .ds").count(), 2);
+  assert.equal(await parent.locator(".badge.cautionary").count(), 1);
+  await children.nth(1).locator("[data-rename]").click();
+  await list.locator(".inline-edit").fill("review");
+  await list.locator(".inline-edit").press("Enter");
+  await list.locator(`[data-name="${pre}review"]`).waitFor();
+  assert.equal(await labels.nth(1).innerText(), "review");
+  await children.nth(1).locator("[data-more]").click();
+  await page.waitForSelector("#sheet-menu.open");
+  assert.equal(await page.innerText("#menu-title"), pre+"review");
+  await page.evaluate(() => closeSheet());
+  for (const colorScheme of ["light","dark"]) {
+    await page.emulateMedia({colorScheme});
+    await page.waitForTimeout(350);
+    await shot("list-"+colorScheme);
+  }
+  await page.evaluate(n => { desk.alerts.add(n); renderDesk(); }, pre+"review");
+  await fold.click();
+  assert.equal(await children.count(), 0);
+  assert.ok(await parent.evaluate(e => e.classList.contains("alert")));
+  if (!phone) assert.deepEqual(await parent.locator(".brand").allTextContents(), ["1","2","3"]);
+  await shot("folded");
+  await page.reload();
+  await fold.waitFor();
+  assert.equal(await fold.getAttribute("aria-expanded"), "false");
+  if (!phone) await page.evaluate(() => setPreset(1));
+  await heading.click();
+  if (phone) {
+    assert.equal(await children.count(), 4);
+    await heading.click();
+  } else assert.deepEqual(await panes(), ["linux:layout-claude","linux:review","linux:layout-gemini"]);
+  assert.equal(await children.count(), 0);
+  await fold.click();
+  codex.status.state = gemini.status.state = "done";
+  await refresh();
+  assert.equal(await parent.locator(".running").count(), 1);
+  rows = [old, gemini, claude];
+  gemini.status.state = "running";
+  await refresh();
+  assert.equal(await parent.locator(".running").count(), 1);
+  if (!phone) {
+    await heading.click();
+    assert.deepEqual(await panes(), ["linux:layout-claude","linux:layout-gemini"]);
+  }
+  rows = [old, claude];
+  await refresh();
+  assert.equal(await parent.locator(".positive").count(), 1);
+  assert.equal(await children.count(), 1);
+  await fold.click();
+  rows = [old];
+  await refresh();
+  rows.push(claude);
+  await refresh();
+  assert.equal(await children.count(), 1);
+  rows = undefined;
   await open();
   await debate.click();
   assert.equal(await q.inputValue(), "");
@@ -129,6 +207,6 @@ async function check(browser, phone) {
   const browser = await chromium.launch({executablePath:process.env.CHROME});
   try {
     await Promise.all([check(browser, false), check(browser, true)]);
-    console.log("Debate form, validation, retry, delayed sessions, stacks and runner fallback passed");
+    console.log("Debate form, grouping, status, folding, rename, menus, pane layouts and runner fallback passed");
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

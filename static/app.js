@@ -410,6 +410,10 @@ async function loadSessions() {
     renderShareHost();
     state.projectNames = { ...projectNames, ...names };
     state.sessions = [...sessions, ...remote];
+    const folded = foldedDebates();
+    const kept = folded.filter(key => (onLinux(key) && state.linuxOffline) ||
+      state.sessions.some(s => s.debate && debateKey(s) === key));
+    if (kept.length !== folded.length) localStorage.setItem("deskDebates", JSON.stringify(kept));
     for (const s of openSessions()) s.showRewrite();
     if (!desk.on) markSeen();
     if (desk.built) {
@@ -1205,6 +1209,13 @@ async function createSession() {
 }
 $("#btn-create").addEventListener("click", createSession);
 
+function showDebaters(names) {
+  if (!desk.on || WIN) return openSession(names[0]);
+  setPreset(names.length);
+  names.forEach((name, i) => assignPane(desk.panes[i], name));
+  focusPane(0);
+}
+
 async function openDebate(runner, names) {
   let expired = false;
   const timeout = new Promise(resolve => setTimeout(() => { expired = true; resolve(); }, 15000));
@@ -1212,11 +1223,7 @@ async function openDebate(runner, names) {
     await Promise.race([loadSessions(), timeout]);
     if (names.every(sessionInfo)) {
       useFolder(names[0]);
-      if (!desk.on || WIN) return openSession(names[0]);
-      setPreset(3);
-      names.forEach((name, i) => assignPane(desk.panes[i], name));
-      focusPane(0);
-      return;
+      return showDebaters(names);
     }
     if (!expired) await new Promise(resolve => setTimeout(resolve, 500));
   }
@@ -4483,21 +4490,56 @@ function renderDesk() {
   desk.panes.forEach(renderPaneHead);
 }
 
+const foldedDebates = () => loadJSON("deskDebates", []);
+const debateKey = s => (s.pc ? LX : "") + s.debate;
+const debateOrder = ["claude", "codex", "gemini", "shell"];
+const byAgent = (a, b) => debateOrder.indexOf(a.agent) - debateOrder.indexOf(b.agent);
+
 function groupsHTML(shown, pastShown, phone) {
   const drag = phone ? "" : ' draggable="true"';
+  const folded = foldedDebates();
+  const paneBadge = s => shown.has(s.name) ? `<span class="badge brand" title="${t("In pane {n}", { n: shown.get(s.name) + 1 })}">${shown.get(s.name) + 1}</span>` : "";
   const liveRow = (s) => {
     const agent = agentOf(s);
     const st = agent && agent !== "shell" ? s.status : null;
-    const where = shown.has(s.name) ? `<span class="badge brand" title="${t("In pane {n}", { n: shown.get(s.name) + 1 })}">${shown.get(s.name) + 1}</span>` : "";
+    const name = bare(s.name);
+    const label = !s.debate ? name : agent === "shell" ? t("Progress") :
+      name === s.debate + "-" + agent ? AGENT_NAMES[agent] : name;
+    const full = s.debate ? ` title="${esc(name)}" aria-label="${esc(name)}"` : "";
     const att = phone && s.attached ? `<span class="badge neutral">${s.attached > 1 ? t("{n} attached", { n: s.attached }) : t("Attached")}</span>` : "";
     const preview = phone && st?.message && (st.subs || st.state === "done" || st.state === "waiting") ? `<span class="preview">${esc(st.message)}</span>` : "";
     const desc = s.host ? s.path : AGENT_NAMES[agent] ? [s.model, s.effort].filter(Boolean).join(" · ") : agent || s.command;
     return `<div class="ds${shown.has(s.name) ? " shown" : ""}${desk.alerts.has(s.name) ? " alert" : ""}"${drag} data-name="${esc(s.name)}">
-      <button type="button" class="ds-main" data-open><span class="label">${agentIcon(agent)}<span>${esc(bare(s.name))}</span>${profileBadge(s)}${statusBadge(st)}${s.away ? `<span class="agent-ic" role="img" aria-label="${t("Away")}" title="${t("Away: Claude keeps going until it needs your decision")}">${I.moon}</span>` : ""}${winBadge(s)}${where}${att}</span>
+      <button type="button" class="ds-main" data-open${full}><span class="label">${agentIcon(agent)}<span>${esc(label)}</span>${profileBadge(s)}${statusBadge(st)}${s.away ? `<span class="agent-ic" role="img" aria-label="${t("Away")}" title="${t("Away: Claude keeps going until it needs your decision")}">${I.moon}</span>` : ""}${winBadge(s)}${paneBadge(s)}${att}</span>
         <span class="ds-details"><span class="desc">${esc(desc)}</span><span class="tokens"></span></span>${preview}</button>
       ${s.host ? "" : `<button type="button" class="icon-btn" data-rename aria-label="${t("Rename {name}", { name: esc(s.name) })}" title="${t("Rename")}">${I.edit}</button>`}
       <button type="button" class="icon-btn" data-more aria-label="${t("Options for {name}", { name: esc(s.name) })}">${I.more}</button>
     </div>`;
+  };
+  const liveRows = (sessions) => {
+    const debates = new Map();
+    for (const s of sessions) if (s.debate) {
+      const key = debateKey(s);
+      if (!debates.has(key)) debates.set(key, []);
+      debates.get(key).push(s);
+    }
+    return sessions.map(s => {
+      if (!s.debate) return liveRow(s);
+      const key = debateKey(s), members = debates.get(key);
+      if (!members) return "";
+      debates.delete(key); // emit the group at its first member
+      const open = !folded.includes(key), name = esc(s.debate);
+      const status = members.some(m => m.status?.state === "waiting") ? "waiting" :
+        members.some(m => m.agent === "shell" || m.status?.state === "running") ? "running" :
+        members.every(m => m.status?.state === "done") ? "done" : "";
+      const panes = open ? "" : members.filter(m => shown.has(m.name))
+        .sort((a, b) => shown.get(a.name) - shown.get(b.name)).map(paneBadge).join("");
+      const alert = !open && members.some(m => desk.alerts.has(m.name));
+      return `<div class="debate${panes ? " shown" : ""}${alert ? " alert" : ""}" data-debate="${esc(key)}">
+        <button type="button" class="dg-toggle" aria-label="${t("Toggle {name}", { name })}" aria-expanded="${open}">${I.chevronR}</button>
+        <button type="button" class="ds-main" title="${name}"><span class="label"><span class="agent-ic">${I.debate}</span><span>${name}</span>${statusBadge({state:status})}${panes}</span></button>
+      </div>${open ? `<div class="debaters">${members.sort(byAgent).map(liveRow).join("")}</div>` : ""}`;
+    }).join("");
   };
   const pastRows = (f) => f.items.map((e) => {
     const key = conversationKey(e);
@@ -4518,7 +4560,7 @@ function groupsHTML(shown, pastShown, phone) {
         ${g.cwd === WIN_GROUP ? "" : `<button type="button" class="icon-btn dg-details" data-details="${cwd}" title="${t("Folder details")}" aria-label="${t("Folder details for {name}", { name: label })}" aria-haspopup="dialog">${I.more}</button>
         <button type="button" class="icon-btn dg-rename" data-project-name="${cwd}" title="${t("Name project")}" aria-label="${t("Name project {name}", { name: label })}">${I.edit}</button>
         <button type="button" class="dg-new" data-new="${cwd}" title="${t("New session in {folder}", { folder: path })}" aria-label="${t("New session in {folder}", { folder: path })}">${I.plus}</button>`}</div>
-      ${!fold ? "" : g.live.map(liveRow).join("") +
+      ${!fold ? "" : liveRows(g.live) +
         (g.past ? `<button type="button" class="dg-toggle" data-toggle="${esc(g.cwd)}" aria-expanded="${open}">${I.chevronR}<span>${t("Past conversations ({n})", { n: g.past.total })}</span></button>${open ? pastRows(g.past) : ""}` : "")}
     </div>`;
   };
@@ -4730,6 +4772,21 @@ $("#desk-notify").addEventListener("click", async () => {
 
 /* sidebar (desktop) and the phone home list */
 function onListClick(e) {
+  const debate = e.target.closest("[data-debate]");
+  if (debate) {
+    const key = debate.dataset.debate;
+    if (!desk.on || e.target.closest(".dg-toggle")) {
+      const folded = foldedDebates();
+      localStorage.setItem("deskDebates", JSON.stringify(folded.includes(key) ? folded.filter(k => k !== key) : [...folded, key]));
+      return renderDesk();
+    }
+    const cwd = debate.closest(".dg").dataset.dir;
+    const members = state.sessions.filter(s => s.debate && debateKey(s) === key && groupKey(s) === cwd);
+    const names = members.filter(s => s.agent !== "shell").sort(byAgent).map(s => s.name);
+    if (names.length) showDebaters(names);
+    else if (members.length) openSession(members[0].name, "term");
+    return;
+  }
   const b = e.target.closest("[data-explorer], [data-details], [data-project-name], [data-new], [data-toggle], [data-fold], [data-past], [data-more-past], [data-rename-past], [data-pc-fold], [data-mine]");
   if (b) {
     if (b.hasAttribute("data-mine")) {

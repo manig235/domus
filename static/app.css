@@ -858,12 +858,17 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 .desk-presets button { flex: 1; }
 .desk-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .desk-list .empty { padding: 32px 12px; }
-.ds { position: relative; display: flex; align-items: center; border-radius: 10px; }
-.ds:hover { background: var(--surface-tertiary); }
-.ds.shown { background: var(--surface-secondary); }
-.ds.alert::before { content: ""; position: absolute; left: 1px; top: 50%; width: 4px; height: 22px; margin-top: -11px; border-radius: 2px; background: var(--fg-cautionary); }
+.debaters { display: flex; flex-direction: column; gap: 2px; margin-left: 36px; }
+.debate .ds-main, #sessions .debate .ds-main { padding-inline: 0 8px; }
+.ds, .debate { position: relative; display: flex; align-items: center; border-radius: 10px; }
+.ds:hover, .debate:hover { background: var(--surface-tertiary); }
+.ds.shown, .debate.shown { background: var(--surface-secondary); }
+.ds.alert::before, .debate.alert::before { content: ""; position: absolute; left: 1px; top: 50%; width: 4px; height: 22px; margin-top: -11px; border-radius: 2px; background: var(--fg-cautionary); }
 .ds-main { flex: 1; min-width: 0; padding: 8px 4px 8px 12px; border: 0; border-radius: 10px; background: transparent; text-align: left; }
 .ds-main .label { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; font-weight: 600; }
+:is(.debate, .debaters) .ds-main .label { flex-wrap: wrap; row-gap: 3px; padding-left: 22px; }
+:is(.debate, .debaters) .label > .agent-ic:first-child { margin-left: -22px; }
+:is(.debate, .debaters) .label > .badge:not(.brand) { order: 1; }
 .ds-main .label > span:not(.badge):not(.agent-ic) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-main .label > .profile-badge { max-width: 40%; }
 /* If the count doesn't fit beside the model, clip the entire second flex line. */
