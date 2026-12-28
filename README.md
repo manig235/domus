@@ -240,8 +240,8 @@ read-only, and refreshes while it runs. Phone: tap a bubble for a full-screen re
 Sessions and past conversations whose folder is `/tmp` or under it are hidden from the app (`hidden_dir` in server.py);
 the tmux sessions themselves are untouched.
 
-**Debate.** On Linux, run `./debate.py "your question"` from this checkout, or link it into your `PATH` and run it from a
-project folder. Claude, Codex and Antigravity each get an ordinary session there and argue for up to three rounds; open
+**Debate.** In New session, choose **Debate** and type a question. You can also run `./debate.py "your question"` in a
+terminal. It needs Domus on Linux, run from this checkout with the status hooks set up. Claude, Codex and Antigravity each get an ordinary session there and argue for up to three rounds; open
 them side by side to watch. You get one alert, for the verdict, and the full debate is saved to the Files view. All three
 CLIs must be installed and signed in, and each round uses quota on all of them.
 
