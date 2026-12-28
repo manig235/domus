@@ -133,10 +133,10 @@ class Profiles(unittest.TestCase):
         pid = self.codex["id"]
         server.api_profile_rename(pid, server.ProfileLabel(label="Renamed"))
         server.api_profile_delete(pid)
-        line = "\t".join(["work", "1", "0", "2", "1", str(self.root), "codex", "codex", "", "", pid, "", "", "0"])
+        line = "\t".join(["work", "1", "0", "2", "1", str(self.root), "codex", "codex", "", "", pid, "", "", "d", "0"])
         with patch.object(server, "run", return_value=subprocess.CompletedProcess([], 0, line + "\n")):
             pane, = server.list_sessions()
-        self.assertEqual((pane["profile"], pane["profileLabel"]), (pid, "Renamed"))
+        self.assertEqual((pane["profile"], pane["profileLabel"], pane["debate"]), (pid, "Renamed", "d"))
 
     def test_resume_uses_recorded_profile_and_resolves_explicit_default(self):
         sid = "29858b4c-4420-4ae4-bf34-5547550198de"

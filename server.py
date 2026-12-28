@@ -255,7 +255,7 @@ def list_sessions() -> list[dict]:
         "#{%s}" % k
         for k in (
             "session_name", "session_windows", "session_attached", "session_activity",
-            "session_created", "pane_current_path", "pane_current_command", "@agent", "@model", "@effort", "@profile", "@away", "@quiet", "pane_pid",
+            "session_created", "pane_current_path", "pane_current_command", "@agent", "@model", "@effort", "@profile", "@away", "@quiet", "@debate", "pane_pid",
         )
     )
     out = run(TMUX, "list-sessions", "-F", fmt)
@@ -265,9 +265,9 @@ def list_sessions() -> list[dict]:
     labels = None
     for line in out.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) != 14:
+        if len(parts) != 15:
             continue
-        name, windows, attached, activity, created, path, cmd, agent, model, effort, profile, away, quiet, pid = parts
+        name, windows, attached, activity, created, path, cmd, agent, model, effort, profile, away, quiet, debate, pid = parts
         if profile and labels is None:
             labels = {p["id"]: p["label"] for p in list_profiles(include_hidden=True)}
         sessions.append({
@@ -285,7 +285,7 @@ def list_sessions() -> list[dict]:
             "profileLabel": labels.get(profile, "") if labels else "",
             "away": away == "1",
             "quiet": quiet == "1",  # set by debate.py: a finished turn raises no alert
-            "debate": bool(quiet),  # "0" once the debate is over
+            "debate": debate,  # name of the debate this session belongs to, also after it ended
             "pid": int(pid or 0),
         })
     sessions.sort(key=lambda s: s["activity"], reverse=True)
@@ -937,7 +937,8 @@ def start_debate(body: NewSession) -> dict:
     # closes when the debate ends; stays open to show an error
     command = shlex.join([sys.executable, str(DEBATE), "--name", body.name, "--", question]) + f" || {login_shell()}"
     tmux("new-session", "-d", "-s", body.name, "-c", str(folder), "-x", "120", "-y", "40", command,
-         ";", "set-option", "-t", f"={body.name}:", "@agent", "shell")
+         ";", "set-option", "-t", f"={body.name}:", "@agent", "shell",
+         ";", "set-option", "-t", f"={body.name}:", "@debate", body.name)
     return {"name": body.name, "debaters": names[1:]}
 
 

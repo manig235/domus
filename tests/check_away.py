@@ -144,7 +144,7 @@ with patch.object(server, "find_pane", return_value=pane) as find, patch.object(
 
 
 # ---- the Language Coach skips a debate's sessions, also after the debate: a script wrote those messages
-for debate, coached in ((True, 0), (False, 1)):
+for debate, coached in (("d", 0), ("", 1)):
     with patch.object(server, "find_pane", return_value={**pane, "debate": debate}), patch.object(server, "transcript_for", return_value=None), \
             patch.object(server, "run", return_value=SimpleNamespace(stdout="")), patch.object(server, "chat_response", return_value={}) as chat:
         server.api_chat("s", fb=1)
