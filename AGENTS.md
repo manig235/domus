@@ -73,6 +73,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
   - The sessions have the tmux option `@quiet` meanwhile: finished turns raise no alert, permission prompts still do. The verdict is the one "done" alert. The option `@debate` (the debate's name) stays: it groups the sessions in the lists and keeps the Language Coach off, because the script wrote the messages.
   - The New session form starts one too (user decision 2026-12-29): account `debate` runs the script in a session of its own, which closes at the end and stays open on an error. Ending it stops the debate. Without a project folder, all debates share `~/Domus/debates`, because the CLIs ask to trust every new folder.
   - The PyPI package has no `debate.py`, because it lacks the status hooks the script waits for. `/api/profiles` reports `debate`, and the form hides the option without it.
+  - Pitfall (2026-12-29): a `domus` restart once killed a running debate. The script now waits up to 3 min for Domus (a restart takes up to 90 s while a page is open), and judges "done" from a still screen because the restart forgets the status.
   - Antigravity asks to trust each new folder. The script alerts and waits; it never answers that prompt itself.
 - **Choice prompts:** `screen_choices` reads them off the tmux screen and shows them as buttons. These are Claude permission and `AskUserQuestion` prompts, and Codex approvals. Antigravity's `ask_question` layout is not handled yet.
 

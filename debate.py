@@ -12,11 +12,13 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 BASE = f"http://127.0.0.1:{os.environ.get('DOMUS_PORT', '8420')}/api"
 ROUNDS = 3
 TURN_LIMIT = 30 * 60
+RESTART = 180  # how long Domus may be away: a restart takes up to 90 s while a page is open
 # API agent name -> (name in the debate, model); models must be in MODELS in server.py
 DEBATERS = {"claude": ("Claude", "opus"), "codex": ("Codex", "gpt-6.3-astra"), "gemini": ("Antigravity", "gemini-4-neon")}
 
@@ -62,8 +64,18 @@ def others(replies: dict[str, str], me: str) -> str:
 
 def call(path: str, body: dict | None = None, data: bytes | None = None, ctype: str = "application/json") -> dict:
     data = json.dumps(body).encode() if body is not None else data
-    with urllib.request.urlopen(urllib.request.Request(BASE + path, data, {"Content-Type": ctype}), timeout=30) as r:
-        return json.load(r)
+    start = time.time()
+    while True:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(BASE + path, data, {"Content-Type": ctype}), timeout=30) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"{path}: {e.read().decode(errors='replace')[:300]}") from None
+        except OSError as e:  # a refused POST never arrived; one cut off midway may have, so it isn't repeated
+            refused = isinstance(getattr(e, "reason", e), ConnectionRefusedError)
+            if not (refused or data is None) or time.time() - start > RESTART:
+                raise
+            time.sleep(1)
 
 
 def tmux(*args: str, text: str | None = None) -> str:
@@ -105,8 +117,11 @@ def reply(name: str, before: int, sent: float) -> str:
         if not session:
             raise RuntimeError(f"{name} was closed")
         status = session["status"] or {}
-        if status.get("state") != "done" or status["ts"] < int(sent):
-            continue
+        state = status.get("state")
+        if state != "done" or status["ts"] < int(sent):
+            # A Domus restart forgets the status. A working CLI keeps redrawing its screen, so a still one has finished.
+            if state in ("running", "waiting") or time.time() - max(session["activity"], sent) < 20:
+                continue
         time.sleep(1)  # the hook can fire just before the last line reaches the transcript
         log = messages(name)
         if sum(m["kind"] == "user" for m in log) > before and log[-1]["kind"] == "assistant":

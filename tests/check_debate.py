@@ -1,4 +1,5 @@
-"""debate.py: prompt detection, stances and the turn wait. No model, server or tmux: python3 tests/check_debate.py"""
+"""debate.py: prompt detection, stances, the turn wait and a Domus restart. No model, server or tmux: python3 tests/check_debate.py"""
+import io
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -25,16 +26,36 @@ user, answer = {"kind": "user", "text": "q"}, {"kind": "assistant", "text": "fir
 steps = [(old, [user, answer]), ({"state": "running", "ts": 101}, []), (new, [user, answer]),
          (new, [user, answer, user]), (new, [user, answer, user, {"kind": "assistant", "text": "second"}])]
 now = iter(steps)
-state = {}
+state, activity = {}, 100
 
 
 def call(path, *_):
     if path == "/sessions":
         state["step"] = next(now)
-        return {"sessions": [{"name": "s", "status": state["step"][0]}]}
+        return {"sessions": [{"name": "s", "status": state["step"][0], "activity": activity}]}
     return {"messages": state["step"][1]}
 
 
 with patch.object(debate, "call", call), patch.object(debate.time, "sleep"), patch.object(debate.time, "time", return_value=100.5):
     assert debate.reply("s", 1, 100.5) == "second"
+
+# after a restart the status is gone: a still screen with an answer counts, a moving one or a running turn does not
+done = [user, answer, user, {"kind": "assistant", "text": "second"}]
+clock = iter(range(105, 1000, 5))
+running = ({"state": "running", "ts": 101}, done)
+now, asked = iter([(None, done), running, running, running, (None, done)]), []
+with patch.object(debate, "call", lambda p, *_: asked.append(p) or call(p)), patch.object(debate.time, "sleep"), \
+        patch.object(debate.time, "time", side_effect=lambda: next(clock)):
+    assert debate.reply("s", 1, 100) == "second"
+assert asked.count("/sessions") == 5 and asked.count("/sessions/s/chat?transcript=1") == 1, asked
+
+refused, cut = debate.urllib.error.URLError(ConnectionRefusedError(111)), ConnectionResetError(104)
+for body, errors, tries in ((None, [refused, cut], 3), ({}, [refused], 2), ({}, [cut], 1)):
+    with patch.object(debate.urllib.request, "urlopen", side_effect=[*errors, io.BytesIO(b'{"ok": 1}')]) as opened, \
+            patch.object(debate.time, "sleep"):
+        try:
+            assert debate.call("/x", body) == {"ok": 1} and tries > 1
+        except ConnectionResetError:
+            assert tries == 1
+        assert opened.call_count == tries
 print("ok")
