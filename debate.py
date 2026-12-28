@@ -72,7 +72,7 @@ def ready(text: str) -> bool:
 
 def decision(text: str) -> tuple[str, bool]:
     """Main's message without its NEXT line, and whether the debate goes on."""
-    m = re.search(r"\n?\W*NEXT:\W*(CONTINUE|FINISH)\W*$", text, re.I)
+    m = re.search(r"[\s*_`]*NEXT:\W*(CONTINUE|FINISH)\W*$", text, re.I)
     return (text[:m.start()].rstrip(), m[1].upper() == "CONTINUE") if m else (text, False)
 
 

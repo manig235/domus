@@ -16,7 +16,7 @@ assert not debate.ready("Do you want to proceed?\n❯ 1. Yes\n  2. No\n Esc to c
 assert not debate.ready("") and not debate.ready("user@host:~$ ")
 
 assert debate.decision("Summary\n\nNEXT: CONTINUE") == ("Summary", True)
-assert debate.decision("Verdict\n**NEXT: FINISH**\n") == ("Verdict", False)
+assert debate.decision("Verdict (1).\n**NEXT: FINISH**\n") == ("Verdict (1).", False)
 assert debate.decision("No line at all") == ("No line at all", False)  # never loops on a missing line
 assert debate.decision("NEXT: CONTINUE was wrong, so I finish") == ("NEXT: CONTINUE was wrong, so I finish", False)
 
