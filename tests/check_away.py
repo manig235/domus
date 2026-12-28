@@ -130,6 +130,18 @@ with patch.object(server, "find_pane", return_value=pane) as find, patch.object(
     notify(message="cannot tell")
     assert server._events[-1]["message"] == "cannot tell"
 
+    # a quiet session (debate.py) raises no alert for a finished turn, held or not, but still asks for permission
+    busy.side_effect, busy.return_value, count = None, False, len(server._events)
+    with patch.dict(pane, quiet=True):
+        notify(message="round 1")
+        busy.return_value = True
+        notify(message="round 2")
+        busy.return_value = False
+        release(start + 999)
+        assert not server._held and len(server._events) == count and server._status["s"]["state"] == "done"
+        notify(kind="permission", message="Bash: ls")
+    assert len(server._events) == count + 1
+
 
 # ---- the hook: what it sends, and the block it prints
 def hook(event, reply, entry="cli"):

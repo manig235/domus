@@ -254,7 +254,7 @@ def list_sessions() -> list[dict]:
         "#{%s}" % k
         for k in (
             "session_name", "session_windows", "session_attached", "session_activity",
-            "session_created", "pane_current_path", "pane_current_command", "@agent", "@model", "@effort", "@profile", "@away", "pane_pid",
+            "session_created", "pane_current_path", "pane_current_command", "@agent", "@model", "@effort", "@profile", "@away", "@quiet", "pane_pid",
         )
     )
     out = run(TMUX, "list-sessions", "-F", fmt)
@@ -264,9 +264,9 @@ def list_sessions() -> list[dict]:
     labels = None
     for line in out.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) != 13:
+        if len(parts) != 14:
             continue
-        name, windows, attached, activity, created, path, cmd, agent, model, effort, profile, away, pid = parts
+        name, windows, attached, activity, created, path, cmd, agent, model, effort, profile, away, quiet, pid = parts
         if profile and labels is None:
             labels = {p["id"]: p["label"] for p in list_profiles(include_hidden=True)}
         sessions.append({
@@ -283,6 +283,7 @@ def list_sessions() -> list[dict]:
             "profile": profile,
             "profileLabel": labels.get(profile, "") if labels else "",
             "away": away == "1",
+            "quiet": quiet == "1",  # set by debate.py: a finished turn raises no alert
             "pid": int(pid or 0),
         })
     sessions.sort(key=lambda s: s["activity"], reverse=True)
@@ -3203,15 +3204,15 @@ _held: dict[str, dict] = {}       # session -> {"message", "ts": when a subagent
 
 
 async def report_stop(name: str, message: str) -> bool:
-    def busy() -> bool:
-        pane = find_pane(name)
-        return bool(pane) and subs_running(pane)
+    def look() -> tuple[bool, bool]:
+        pane = find_pane(name) or {}
+        return bool(pane) and subs_running(pane), bool(pane.get("quiet"))
     try:
-        hold = await asyncio.to_thread(busy)
+        hold, quiet = await asyncio.to_thread(look)
     except Exception as e:  # an alert too early beats a lost one
         print("report_stop:", repr(e))
-        hold = False
-    sent = set_status(name, "stop", message, event=not hold)
+        hold = quiet = False
+    sent = set_status(name, "stop", message, event=not (hold or quiet))
     if hold:
         _held[name] = {"message": message, "ts": time.time()}
     return sent
@@ -3228,7 +3229,7 @@ async def release_held(now: float) -> None:
         elif busy:
             held["ts"] = now
         elif now - held["ts"] >= HOLD_GRACE:
-            set_status(name, "stop", held["message"])
+            set_status(name, "stop", held["message"], event=not pane.get("quiet"))
 
 
 # An alert nobody reacted to is sent once more. The page reports a look at the session (/seen).
