@@ -126,6 +126,7 @@
     <div class="seg desk-presets" id="desk-presets" role="group" aria-label="Layout (Alt+L)">
       <button type="button" data-preset="1" aria-label="One pane">1</button>
       <button type="button" data-preset="2" aria-label="Two panes side by side">2</button>
+      <button type="button" data-preset="3" aria-label="Three panes">3</button>
       <button type="button" data-preset="4" aria-label="Four panes, two by two">2×2</button>
     </div>
     <div class="desk-list" id="desk-sessions"></div>
@@ -203,6 +204,10 @@
       </div>
       <div class="agent-opts" id="agent-opts" hidden></div>
       <div class="message" id="account-msg"></div>
+    </div>
+    <div class="form-control" id="question-field" hidden>
+      <label for="new-question">Question</label>
+      <div class="text-field"><textarea id="new-question" rows="3" maxlength="4000" required disabled></textarea></div>
     </div>
   </form>
   <div class="action-area neutral">

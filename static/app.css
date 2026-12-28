@@ -476,7 +476,8 @@ a.cell { color: inherit; text-decoration: none; }
 }
 .text-field:focus-within { box-shadow: inset 0 0 0 1px var(--line-brand), 0 0 0 3px var(--line-brand-focus); }
 .text-field.invalid { box-shadow: inset 0 0 0 1px var(--line-negative); }
-.text-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 0; font-size: 16px; line-height: 24px; }
+.text-field textarea { resize: vertical; min-height: 72px; }
+.text-field textarea, .text-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 0; font-size: 16px; line-height: 24px; }
 .text-field input::placeholder { color: var(--fg-tertiary); }
 .text-field .prefix { color: var(--fg-tertiary); font-family: var(--mono); }
 .form-control .message { margin-top: 6px; font-size: 13px; line-height: 18px; color: var(--fg-tertiary); }
@@ -965,6 +966,11 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 
 .desk-grid { flex: 1; min-width: 0; display: grid; gap: 8px; padding: 8px; grid-template: 1fr / 1fr; background: var(--bg-secondary); }
 .desk-grid[data-n="2"] { grid-template: 1fr / 1fr 1fr; }
+.desk-grid[data-n="3"] { grid-template: 1fr / repeat(3, 1fr); }
+@media (max-width: 1199px) {
+  .desk-grid[data-n="3"] { grid-template: 1fr 1fr / 1fr 1fr; }
+  .desk-grid[data-n="3"] .pane:nth-child(3) { grid-column: span 2; }
+}
 .desk-grid[data-n="4"] { grid-template: 1fr 1fr / 1fr 1fr; }
 .pane {
   min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px;

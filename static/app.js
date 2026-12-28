@@ -51,6 +51,7 @@ const I = {
   claude: svg('<path d="M12 3v6.5M12 14.5V21M3 12h6.5M14.5 12H21M5.6 5.6l4.6 4.6M13.8 13.8l4.6 4.6M18.4 5.6l-4.6 4.6M10.2 13.8l-4.6 4.6"/>', 'stroke-width="2.4"'),
   codex: svg('<ellipse cx="12" cy="12" rx="8.5" ry="3.6"/><ellipse cx="12" cy="12" rx="8.5" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="8.5" ry="3.6" transform="rotate(120 12 12)"/>'),
   gemini: svg('<path d="M12 2.5C12.6 7.6 16.4 11.4 21.5 12 16.4 12.6 12.6 16.4 12 21.5 11.4 16.4 7.6 12.6 2.5 12 7.6 11.4 11.4 7.6 12 2.5z" fill="currentColor" stroke="none"/>'),
+  debate: svg('<path d="M15 11a2 2 0 0 1-2 2H7l-4 3V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 8h1a2 2 0 0 1 2 2v11l-4-3h-6a2 2 0 0 1-2-2"/>'),
   shell: svg('<path d="M4.5 7l5 5-5 5M12 17.5h7.5"/>', 'stroke-width="2.2"'),
 };
 const AGENT_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini", shell: t("Shell") };
@@ -412,7 +413,7 @@ async function loadSessions() {
     for (const s of openSessions()) s.showRewrite();
     if (!desk.on) markSeen();
     if (desk.built) {
-      const live = new Set(sessions.map((s) => s.name));
+      const live = new Set(state.sessions.map((s) => s.name));
       let changed = false;
       for (const p of desk.panes) {
         const count = p.stack.length;
@@ -747,12 +748,13 @@ function confirmKill(name) {
 
 async function loadAccounts() {
   try {
-    const { profiles, claude } = await api("/api/profiles");
+    const { profiles, claude, debate } = await api("/api/profiles");
+    state.debate = debate === true;
     state.profiles = profiles;
     state.accounts = claude;
   } catch (err) { return err; }
   renderAccounts();
-  renderProfiles();
+  if (!form.pc) renderAccountChips();
   renderAccountManager();
   renderDesk();
   updateTermSubtitle();
@@ -915,49 +917,53 @@ profileEditor.addEventListener("submit", (event) => {
 $("#btn-refresh").addEventListener("click", () => { buzz(); loadSessions(); loadAccounts(); loadHistory(); loadUsage(); });
 
 /* ------------------------------------------------------------ new session */
-const form = { dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "", pc: "" };
-const accAgent = (acc) => (["codex", "gemini", "shell"].includes(acc) ? acc : "claude");
+const form = { question: $("#new-question"), dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "", pc: "" };
+const accAgent = (acc) => (["codex", "gemini", "shell", "debate"].includes(acc) ? acc : "claude");
 
 const baseName = (p) => p.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop().replace(/^~$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
-function uniqueName(n, pc = form.pc) {
-  if (!n) return "";
-  const pre = pc ? LX : "";
-  const taken = new Set(state.sessions.map((s) => s.name));
-  if (!taken.has(pre + n)) return n;
-  for (let i = 2; i < 100; i++) if (!taken.has(`${pre}${n}-${i}`)) return `${n}-${i}`;
+function nameTaken(name, pc, debate) {
+  const key = (pc ? LX : "") + name;
+  return sessionInfo(key) || (debate && AGENTS.some(agent => sessionInfo(key + "-" + agent)));
+}
+
+function uniqueName(n, pc = form.pc, debate = false) {
+  const limit = debate ? 33 : 40;
+  n = n.slice(0, limit);
+  if (!n || !nameTaken(n, pc, debate)) return n;
+  for (let i = 2; i < 100; i++) {
+    const suffix = "-" + i;
+    const candidate = n.slice(0, limit - suffix.length) + suffix;
+    if (!nameTaken(candidate, pc, debate)) return candidate;
+  }
   return n;
 }
 
 function validateNew() {
   const name = form.name.value.trim();
+  const debate = form.account === "debate";
   const msg = $("#new-name-msg");
-  const field = $("#new-name-field");
-  let ok = NAME_RE.test(name);
-  msg.className = "message";
-  field.classList.remove("invalid");
-  if (name && !ok) {
-    msg.textContent = t("Letters, numbers, - and _ only (max 40).");
-    msg.classList.add("negative"); field.classList.add("invalid");
-  } else if (state.sessions.some((s) => s.name === (form.pc ? LX : "") + name)) {
-    ok = false;
-    msg.textContent = t("A session with this name already exists.");
-    msg.classList.add("negative"); field.classList.add("invalid");
-  } else {
-    msg.textContent = t("Letters, numbers, - and _ only.");
-  }
-  $("#workspace-preview").textContent = form.autoFolder && ok ? t("Creates ~/Domus/{name} (numbered if taken)", { name }) : "";
-  $("#btn-create").disabled = !ok || (!form.autoFolder && !form.dir.value.trim());
-  return ok;
+  const valid = NAME_RE.test(name) && (!debate || name.length <= 33);
+  const taken = valid && nameTaken(name, form.pc, debate);
+  const ok = valid && !taken;
+  msg.textContent = taken ? t("A session with this name already exists.")
+    : debate ? t("Letters, numbers, - and _ only (max 33).")
+    : name && !valid ? t("Letters, numbers, - and _ only (max 40).") : t("Letters, numbers, - and _ only.");
+  msg.classList.toggle("negative", !!name && !ok);
+  $("#new-name-field").classList.toggle("invalid", !!name && !ok);
+  $("#workspace-preview").textContent = !form.autoFolder ? "" : debate ? t("Uses ~/Domus/debates")
+    : ok ? t("Creates ~/Domus/{name} (numbered if taken)", { name }) : "";
+  $("#btn-create").disabled = form.creating || !ok || (!form.autoFolder && !form.dir.value.trim()) || (debate && !form.question.value.trim());
+  return !$("#btn-create").disabled;
 }
 
-// single-choice chip rows ("Default" = no flag): model and effort for every agent but Shell
+// single-choice chip rows ("Default" = no flag): model and effort for individual agents
 const choiceChips = (key, list, cur) => `<div class="chips" role="radiogroup" aria-label="${OPT_NAMES[key]}" data-opt="${key}">${["", ...list].map((v) =>
   `<button type="button" class="chip" role="radio" data-v="${esc(v)}" aria-checked="${v === cur}">${v ? esc(v) : t("Default")}</button>`).join("")}</div>`;
 
 function renderAgentOpts(agent) {
-  $("#agent-opts").hidden = agent === "shell";
-  $("#agent-opts").innerHTML = agent === "shell" ? "" :
+  $("#agent-opts").hidden = !MODELS[agent];
+  $("#agent-opts").innerHTML = !MODELS[agent] ? "" :
     `<div class="opt-row"><span>${t("Model")}</span>${choiceChips("model", MODELS[agent], form.model)}</div>` +
     `<div class="opt-row"><span>${t("Effort")}</span>${choiceChips("effort", EFFORTS, form.effort)}</div>`;
 }
@@ -968,16 +974,28 @@ $("#agent-opts").addEventListener("click", (e) => {
   renderAccountChips();
 });
 
-const AGENT_HINT = { claude: t("Uses your Claude CLI login."), codex: t("Runs Codex CLI."), gemini: t("Runs Antigravity CLI (agy)."), shell: t("A plain login shell, no agent.") };
+const AGENT_HINT = {
+  debate: t("Claude, Codex and Antigravity debate for up to 3 rounds, using quota on all three. You’ll get one alert with the verdict."),
+  claude: t("Uses your Claude CLI login."), codex: t("Runs Codex CLI."), gemini: t("Runs Antigravity CLI (agy)."), shell: t("A plain login shell, no agent.") };
 
-// desktop: four agent icons; phone: text chips. Both: model and effort chips below
 function renderAccountChips() {
+  const choices = { ...AGENT_NAMES };
+  if (!desk.on) choices.shell = t("Shell only");
+  if ((form.pc ? state.linux : state)?.debate) choices.debate = t("Debate");
+  else if (form.account === "debate") form.account = "auto";
   const agent = accAgent(form.account);
-  $("#account-chips").innerHTML = desk.on
-    ? Object.entries(AGENT_NAMES).map(([a, label]) =>
-      `<button type="button" class="chip agent-chip" data-acc="${a}" aria-pressed="${a === agent}" aria-label="${label}" title="${label}">${I[a]}</button>`).join("")
-    : [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"], ["shell", t("Shell only")]].map(([id, label, meta]) =>
-      `<button type="button" class="chip" data-acc="${id}" aria-pressed="${id === agent}">${esc(label)}${meta ? ` <span class="meta">${esc(meta)}</span>` : ""}</button>`).join("");
+  const debate = agent === "debate";
+  $("#account-chips").innerHTML = Object.entries(choices).map(([id, label]) =>
+    `<button type="button" class="chip${desk.on ? " agent-chip" : ""}" data-acc="${id}" aria-pressed="${id === agent}"
+      ${desk.on ? `aria-label="${label}" title="${label}"` : ""}>${desk.on ? I[id] : esc(label)}</button>`).join("");
+  const wasDebate = !form.question.disabled;
+  if (debate !== wasDebate) {
+    $("#question-field").hidden = form.question.disabled = !debate;
+    $("#project-name-field").hidden = debate || !form.autoFolder;
+    form.name.maxLength = debate ? 33 : 40;
+    if (!form.nameTouched) suggestName();
+  }
+  validateNew();
   renderAgentOpts(agent);
   renderProfiles();
 }
@@ -1016,27 +1034,34 @@ $("#account-chips").addEventListener("click", (e) => {
   renderAccountChips();
 });
 
+function suggestName() {
+  const debate = form.account === "debate";
+  let name = baseName(form.dir.value) || (windowsLocal && !form.pc ? "project" : "");
+  if (form.autoFolder) {
+    const now = new Date();
+    const stamp = [now.getMonth()+1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
+      .map(n => String(n).padStart(2, "0")).join("");
+    name = `${debate ? "debate" : "session"}-${stamp.slice(0,4)}-${stamp.slice(4)}`;
+  }
+  form.name.value = uniqueName(name, form.pc, debate);
+}
+
 function setDir(dir) {
   form.dir.value = dir;
-  if (!form.nameTouched) form.name.value = uniqueName(baseName(dir) || (windowsLocal && !form.pc ? "project" : ""));
+  if (!form.nameTouched) suggestName();
   validateNew();
 }
 
 function workspaceMode(auto) {
   form.autoFolder = auto;
-  $("#project-name-field").hidden = !auto;
+  $("#project-name-field").hidden = !auto || form.account === "debate";
   clearTimeout(browse.typing);
   browse.seq++;
   $("#auto-folder").setAttribute("aria-pressed", String(auto));
   $("#existing-folder").setAttribute("aria-pressed", String(!auto));
   $("#folder-picker").hidden = auto;
   $("#workspace-preview").hidden = !auto;
-  if (auto && !form.nameTouched) {
-    const now = new Date();
-    const stamp = [now.getMonth()+1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
-      .map(n => String(n).padStart(2, "0")).join("");
-    form.name.value = uniqueName(`session-${stamp.slice(0,4)}-${stamp.slice(4)}`);
-  }
+  if (!form.nameTouched) suggestName();
   if (!auto) loadBrowse(form.dir.value);
   validateNew();
 }
@@ -1047,9 +1072,10 @@ async function openNewSession(dir, account = "auto") {
   form.pc = onLinux(dir) ? "linux" : "";
   if (form.pc) {
     dir = bare(dir);
-    api("/api/linux/profiles").then(({ profiles, claude }) => {
-      state.linux = { profiles, accounts: claude };
-      if (form.pc) renderProfiles();
+    const target = state.linux = {};
+    api("/api/linux/profiles").then(({ profiles, claude, debate }) => {
+      Object.assign(target, { profiles, accounts: claude, debate: debate === true });
+      if (form.pc && state.linux === target) renderAccountChips();
     }, () => {});
   }
   $("#pick-folder").hidden = !windowsLocal || !!form.pc;
@@ -1058,15 +1084,13 @@ async function openNewSession(dir, account = "auto") {
   $("#new-project-name").value = "";
   form.account = account;
   form.model = form.effort = form.profile = "";
-  form.dir.value = "~";
-  form.name.value = "";
+  form.autoFolder = typeof dir !== "string"; // also called as a click handler
+  form.dir.value = form.autoFolder ? "~" : dir;
   renderAccountChips();
-  if (typeof dir === "string") setDir(dir); // also called as a click handler (dir = the event)
-  validateNew();
   browse.hidden = false;
   $("#browse-hidden").setAttribute("aria-pressed", "false");
   $("#browse-mk").hidden = true;
-  workspaceMode(typeof dir !== "string");
+  workspaceMode(form.autoFolder);
   openSheet($("#sheet-new"));
 }
 
@@ -1131,27 +1155,35 @@ $("#browse-mk-name").addEventListener("keydown", (e) => { if (e.key === "Enter")
 
 $("#btn-new").addEventListener("click", openNewSession);
 form.dir.addEventListener("input", () => {
-  if (!form.nameTouched) form.name.value = uniqueName(baseName(form.dir.value));
+  if (!form.nameTouched) suggestName();
   validateNew();
   clearTimeout(browse.typing);
   browse.typing = setTimeout(() => loadBrowse(form.dir.value.trim() || "~", true), 300);
 });
+form.question.addEventListener("input", validateNew);
 form.name.addEventListener("input", () => { form.nameTouched = form.name.value.length > 0; validateNew(); });
 $("#form-new").addEventListener("submit", (e) => { e.preventDefault(); if (!$("#btn-create").disabled) createSession(); });
 
 async function createSession() {
   if (!validateNew()) return;
   const btn = $("#btn-create");
+  form.creating = btn.disabled = true;
   btn.classList.add("loading");
   try {
-    const project = form.autoFolder && $("#new-project-name").value.trim();
+    const debate = form.account === "debate";
+    const project = !debate && form.autoFolder && $("#new-project-name").value.trim();
     const pre = form.pc ? LX : "";
-    const { name: created } = await api(pcApi(form.pc, "/api/sessions"), {
+    const { name: created, debaters } = await api(pcApi(form.pc, "/api/sessions"), {
       method: "POST",
-      body: JSON.stringify({ name: form.name.value.trim(), auto_folder: form.autoFolder, dir: form.dir.value.trim(), account: form.account, profile: form.profile, model: form.model, effort: form.effort }),
+      body: JSON.stringify({ name: form.name.value.trim(), auto_folder: form.autoFolder, dir: form.dir.value.trim(), account: form.account,
+        ...(debate ? { question: form.question.value.trim() } : { profile: form.profile, model: form.model, effort: form.effort }) }),
     });
     const name = pre + created;
     closeSheet();
+    if (debate) {
+      form.question.value = "";
+      return openDebate(name, debaters.map(n => pre + n));
+    }
     await loadSessions();
     useFolder(name);
     if (project) {
@@ -1166,10 +1198,31 @@ async function createSession() {
   } catch (err) {
     toast(err.message, "negative", 4000);
   } finally {
+    form.creating = false;
     btn.classList.remove("loading");
+    validateNew();
   }
 }
 $("#btn-create").addEventListener("click", createSession);
+
+async function openDebate(runner, names) {
+  let expired = false;
+  const timeout = new Promise(resolve => setTimeout(() => { expired = true; resolve(); }, 15000));
+  while (!expired) {
+    await Promise.race([loadSessions(), timeout]);
+    if (names.every(sessionInfo)) {
+      useFolder(names[0]);
+      if (!desk.on || WIN) return openSession(names[0]);
+      setPreset(3);
+      names.forEach((name, i) => assignPane(desk.panes[i], name));
+      focusPane(0);
+      return;
+    }
+    if (!expired) await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  useFolder(runner);
+  openSession(runner, "term");
+}
 
 /* ------------------------------------------------------------ session: terminal + chat + composer */
 // Everything that belongs to one open session. The phone UI binds one instance to its fixed
@@ -3354,7 +3407,7 @@ const WIN = (/^[a-z0-9]{1,16}$/.exec(new URLSearchParams(location.search).get("w
 const DESK_KEY = WIN ? `desk:${WIN}` : "desk";
 // a mouse means desktop; only a really narrow main window falls back to the phone UI (a popped-out pane never does)
 const deskMQ = matchMedia(iPad ? "(min-width: 700px)" : WIN ? "(pointer: fine)" : "(min-width: 640px) and (pointer: fine)");
-const PRESETS = [1, 2, 4];
+const PRESETS = [1, 2, 3, 4];
 const AGENTS = ["claude", "codex", "gemini"];
 const STACK_MIME = "application/x-domus-stack";
 let stackDrag = null;
