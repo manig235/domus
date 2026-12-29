@@ -253,6 +253,7 @@ function menu({ title, desc = "", items = [], actions = [], bodyHTML = "" }) {
 /* ------------------------------------------------------------ first-run setup */
 const SETUP_KEY = "setupDismissed";
 const SETUP_SETTINGS = ["desk", "deskFolders", "deskPcs", "deskOrder", "sideW", "fontSize", "view", "theme", "winNotify", "englishFb"];
+const onWindows = /Windows/i.test(navigator.userAgent);
 let windowsLocal = false;
 function showWindowsTools() {
   if (windowsLocal) return;
@@ -2009,11 +2010,15 @@ class Sess {
   }
 
   bindChat() {
+    if (onWindows) this.el.list.addEventListener("contextmenu", e => {
+      const link = e.target.closest("a[data-project-file]");
+      if (link) { e.preventDefault(); openProjectFile(link.href); }
+    });
     this.el.list.addEventListener("click", e => {
       const link = e.target.closest("a[data-project-file]");
       if (link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
         e.preventDefault();
-        openProjectFile(link.href);
+        (onWindows ? openOnPc : openProjectFile)(link.href);
         return;
       }
       const button = e.target.closest("[data-preview]");
@@ -2936,14 +2941,32 @@ setInterval(() => {
 /* ------------------------------------------------------------ chat view */
 const chat = $("#chat");
 
+// Open a linked file with this PC's default app, a folder in File Explorer. The menu of other ways is on right-click.
+async function openOnPc(href) {
+  const {pathname, search} = new URL(href), query = new URLSearchParams(search);
+  try {
+    if (!windowsLocal) query.set("share", shareHost());
+    else if (pathname.startsWith("/api/linux/")) {
+      const {homePath} = await api("/api/linux/chat-file/info" + search);
+      if (!homePath) throw new Error(t("Choose a path in the Linux home folder."));
+      for (const key of [...query.keys()]) query.delete(key);
+      query.set("path", homePath);
+      query.set("share", shareHost());
+    }
+    await api("/api/chat-file/open?" + query, {method:"POST"});
+  } catch (err) {
+    toast(err.message, "negative");
+    openProjectFile(href);
+  }
+}
+
 async function openProjectFile(href) {
   const query = new URL(href).search;
   const lx = new URL(href).pathname.startsWith("/api/linux/");
   try {
-    const {path, homePath, native} = await api(pcApi(lx && "linux", "/api/chat-file/info") + query);
-    const windows = /Windows/i.test(navigator.userAgent);
+    const {path, homePath, native, viewable} = await api(pcApi(lx && "linux", "/api/chat-file/info") + query);
     const host = shareHost();
-    const share = windows && !native && homePath && /^[\w.-]+$/.test(host) &&
+    const share = onWindows && !native && homePath && /^[\w.-]+$/.test(host) &&
       !/^(localhost|127\.|.*\.localhost$)/i.test(host) && !/[\\:*?"<>|]/.test(homePath);
     const local = share ? `//${host}/home/${homePath}` : path;
     const items = [];
@@ -2975,9 +2998,9 @@ async function openProjectFile(href) {
         url.startsWith("vscode://file") ? t("Local file") : t("Requires Remote - SSH"),
         onClick:() => { location.href = url; }});
     }
-    items.push({icon:I.text, label:t("View in browser"), onClick:() => window.open(href, "_blank", "noopener,noreferrer")});
+    if (viewable !== false) items.push({icon:I.text, label:t("View in browser"), onClick:() => window.open(href, "_blank", "noopener,noreferrer")});
     items.push({icon:I.folder, label:t("Copy file path"), onClick:async () => {
-      try { await navigator.clipboard.writeText(windows ? local.replaceAll("/", "\\") : local); toast(t("Path copied")); }
+      try { await navigator.clipboard.writeText(onWindows ? local.replaceAll("/", "\\") : local); toast(t("Path copied")); }
       catch { toast(t("Could not copy path"), "negative"); }
     }});
     menu({title:path.split("/").pop(), desc:local, items, actions:[{label:t("Cancel")}]});
@@ -4409,7 +4432,7 @@ async function saveProjectName(key, name) {
 
 function explorerAvailable(key) {
   const cwd = bare(key), home = cwd === "~" || cwd.startsWith("~/");
-  return cwd !== WIN_GROUP && (onLinux(key) ? home : windowsLocal || (/Windows/i.test(navigator.userAgent) && home));
+  return cwd !== WIN_GROUP && (onLinux(key) ? home : windowsLocal || (onWindows && home));
 }
 
 async function openProjectFolder(key) {
@@ -4420,6 +4443,8 @@ async function openProjectFolder(key) {
     return;
   }
   const cwd = key;
+  try { await api("/api/projects/explorer", {method:"POST", body:JSON.stringify({cwd, share:shareHost()})}); return; }
+  catch { /* this PC has no `pc` helper: copy the path instead */ }
   const relative = cwd === "~" ? "." : cwd.slice(2);
   // No helper needed: copy the Samba path on the host serving this page (the Tailscale name) for Explorer's address bar.
   const unc = `\\\\${shareHost()}\\home` + (relative === "." ? "" : "\\" + relative.replaceAll("/", "\\"));

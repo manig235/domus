@@ -664,6 +664,8 @@ const KO = {
   "Choose a path in the Linux home folder.": "Linux 홈 폴더 안의 경로를 골라 주세요.",
   "Choose a folder in the Linux home folder.": "Linux 홈 폴더 안의 폴더를 골라 주세요.",
   "Explorer requires the local Windows app.": "파일 탐색기는 이 PC의 Windows 앱에서만 열 수 있어요.",
+  "This device is not a Windows PC on the tailnet.": "이 기기는 Tailscale에 연결된 Windows PC가 아니에요.",
+  "Could not open this file.": "이 파일을 열지 못했어요.",
   "Choose a local project folder.": "이 PC의 프로젝트 폴더를 골라 주세요.",
   "Local project folder not found.": "이 PC에서 프로젝트 폴더를 찾을 수 없어요.",
   "Could not open File Explorer.": "파일 탐색기를 열지 못했어요.",

@@ -44,6 +44,9 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 - **This device's folders** (user decision 2026-12-25, off by default): people use Domus from their own devices with different folders, so the list can show only folders where this device created a session or sent input. It only tidies the list (localStorage). It is not access control: Domus admits one Tailscale login and runs everything as one Linux user. Real separation needs a Linux account and a Domus per person.
 - **Composer:** use the normal composer for replies, and show steering choices only when a message is waiting. Why: the user wants to write without having to work out the agent's current input mode.
 - **Project links:** offer VS Code and SumatraPDF for them. Why: the user wants to work on the original file without downloading a second copy.
+- **Clicks open on the PC that clicked** (user decision 2026-12-29): on Windows a click on a chat link opens the file in its default app, or a folder in File Explorer; the menu with VS Code and SumatraPDF moved to right-click.
+  - A web page can't launch anything itself, so for a browser the Linux server finds the PC from the verified Tailscale address and runs `pc <PC> launch \\<share>\home\…`. The Windows app launches it locally.
+  - Only document types in `OPENABLE` open. Everything else is only selected in Explorer, because an agent writes the links and opening a script would run it.
 - **Files view** (`#/f`): it lists `DOMUS_SHARED` (default `~/shared`; `~/00_Inbox` on this server, set in a systemd drop-in) and polls it every 2 s, and the phone can upload into it. Why: browsing Samba with Samsung My Files refreshed too slowly. Use this view to move files to the phone.
 - **APK:**
   - `android/` is a WebView wrapper with no Gradle. `build.sh` runs javac → d8 → aapt2 → apksigner, with the JDK at `~/.local/jdk`.
@@ -89,6 +92,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 ## Pitfalls
 
 - **agy status:** agy reports through `~/.gemini/config/hooks.json` (PreInvocation → running, Stop → done), not `~/.gemini/settings.json`. Its hook stdout is parsed strictly as protojson, so `notify_hook.py` prints `{}` for agy events. There is no agy event for a permission wait.
+- **`{"opened": true}` is not proof (2026-12-29):** Windows opens a background process's window behind the others, so check the PC's screen. `pc-helper.ps1` raises the new window. The Explorer route also once sat on the wrong function, so clicks succeeded and did nothing.
 - **Agent PC:** one choice shared by every session on the Linux server; the server only calls the `pc` CLI (`~/agent-memory/tools/pc`), which owns the state. Keep PC probes out of the session polling loop: they can take seconds.
 - **Math in chat:** `md()` typesets `\[..\]`, `$$..$$`, `\(..\)` and `$..$` with vendored KaTeX (`static/vendor/katex`, woff2 only) behind `\u0001n\u0001` tokens. A lone `$..$` must look like TeX (`\ ^ _ { =`) or be ≤3 chars, so `$HOME and $PATH` and prices stay text.
 - **Tear-off:** a sidebar session or stack item dragged out of the window and dropped on nothing opens in a popped-out window (`dragend` with `dropEffect` none and screen coordinates outside the window). Panes themselves are not drag sources.
@@ -103,6 +107,6 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 ## Project folders and Transcript
 
 - A project name is a display label shared by devices on the same host. The folder path remains the stable key for sessions, histories, and Explorer links.
-- A browser cannot open Explorer by itself, so clicking a folder copies `\\<share host>\home\<folder>` and also tries the optional `domus-folder` helper. The share host is "Windows share" in Settings (per browser), defaulting to the Tailscale IPv4 the Linux server reports, then the page host. Why: the user did not want to install an app on every PC, and reaches Samba by Tailscale IP (Windows keys saved logins by server name).
+- A browser cannot open Explorer by itself. The server opens it through `pc`; when that fails, clicking a folder copies `\\<share host>\home\<folder>` and also tries the optional `domus-folder` helper. The share host is "Windows share" in Settings (per browser), defaulting to the Tailscale IPv4 the Linux server reports, then the page host. Why: the user did not want to install an app on every PC, and reaches Samba by Tailscale IP (Windows keys saved logins by server name).
 - The Windows browser helper accepts relative folders only. The server and home share belong to local setup, never to the incoming link.
 - Transcript is the concise conversation view. Prefer the provider's phase or tool metadata to guessing from prose, because a genuine answer may sound like a progress update.

@@ -588,6 +588,36 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert err.status_code in (403,400)
                 else:
                     raise AssertionError(filename)
+        # Linux: a click opens on the PC that sent it; a script is only selected in Explorer
+        from starlette.requests import Request
+        req = Request({"type":"http", "headers":[(b"x-forwarded-for", b"100.64.0.7")]})
+        node = lambda system: SimpleNamespace(stdout=json.dumps(
+            {"Node":{"Name":"office.tail.ts.net.", "Hostinfo":{"OS":system}}}))
+        (root / "docs").mkdir()
+        (root / "deck a.pptx").touch()
+        (root / "run.py").touch()
+        with patch.object(server, "HOME", root.parent), patch.object(server, "run", return_value=node("windows")), \
+                patch.object(server, "pc_run") as pc:
+            for name, args in [("deck a.pptx", ["\\\\nas\\home\\project\\deck a.pptx"]),
+                               ("docs", ["\\\\nas\\home\\project\\docs"]),
+                               ("run.py", ["explorer.exe", '/select,"\\\\nas\\home\\project\\run.py"'])]:
+                server.open_chat_file(req, name, session="a", share="nas")
+                pc.assert_called_with("office", "launch", *args, timeout=60)
+            server.open_explorer(req, server.ExplorerFolder(cwd="~/project", share="nas"))
+            pc.assert_called_with("office", "launch", "\\\\nas\\home\\project", timeout=60)
+            assert server.chat_file_info("deck a.pptx", session="a")["viewable"] is False
+            pc.reset_mock()
+            server.run.return_value = node("android")
+            for name in ("docs", *blocked):
+                try:
+                    server.open_chat_file(req, name, session="a", share="nas")
+                except server.HTTPException as err:
+                    assert err.status_code == 404
+                else:
+                    raise AssertionError(name)
+            pc.assert_not_called()
+        # the route once pointed at the wrong function, so clicks succeeded and did nothing
+        assert {r.path:r.endpoint for r in server.app.routes if hasattr(r, "endpoint")}["/api/projects/explorer"] is server.open_explorer
         assert server.chat_file(str(root / "plot.png"), session="a").media_type == "image/png"
         for name in blocked:
             try:
@@ -620,7 +650,7 @@ with tempfile.TemporaryDirectory() as root:
         for title in ("수업 자료", ""):
             server.name_project(server.ProjectName(cwd="~/project", name=title))
             assert json.loads(labels.read_text()) == ({"~/project":title} if title else {})
-    with patch.object(server.subprocess, "Popen") as launch:
+    with patch.object(server, "WINDOWS", True), patch.object(server.subprocess, "Popen") as launch:
         try:
             server.open_explorer(SimpleNamespace(scope={}), server.ProjectFolder(cwd="~/project"))
         except server.HTTPException as e:

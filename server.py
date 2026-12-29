@@ -2777,7 +2777,6 @@ def share_path(host: str, rel: str) -> str:
     return "".join([f"\\\\{host}\\home", *(f"\\{p}" for p in parts)])
 
 
-@app.post("/api/projects/explorer")
 def allow_foreground() -> None:
     """Let the next window we open come to the front. Windows blocks background processes from taking focus, so a
     launched Explorer/SumatraPDF/console opened behind Domus. Works because Domus owns the foreground (the user just clicked)."""
@@ -2787,8 +2786,43 @@ def allow_foreground() -> None:
             ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY: Explorer reuses its own running process
 
 
+# Documents the PC's default app may open from a click. Anything else (scripts, programs, shortcuts, macro files) is only
+# selected in File Explorer, because opening it could run it, and links in a chat are written by an agent.
+OPENABLE = {".pdf", ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".hwp", ".hwpx", ".odt", ".ods", ".odp", ".rtf",
+            ".txt", ".md", ".csv", ".tsv", ".log", ".tex", ".sty", ".bib", ".json", ".yaml", ".yml", ".toml",
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".mp3", ".wav", ".mp4", ".mov"}
+
+
+def client_pc(request: Request) -> str:
+    """Tailnet name of the Windows PC whose browser sent this request. guard() has already verified the address."""
+    forwarded = request.headers.getlist("x-forwarded-for")
+    with contextlib.suppress(OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError, IndexError):
+        ip = str(ipaddress.ip_address(forwarded[-1].rsplit(",", 1)[-1].strip()))
+        node = json.loads(run(TAILSCALE, "whois", "--json", ip, timeout=5).stdout)["Node"]
+        if node["Hostinfo"]["OS"] == "windows":
+            return pc_name(node["Name"].split(".")[0])
+    raise HTTPException(404, "This device is not a Windows PC on the tailnet.")
+
+
+def open_linux_path(request: Request, target: Path, share: str) -> None:
+    """Open a file or folder of this Linux home on the PC that clicked: over Samba, launched by its `pc` helper."""
+    home = HOME.resolve()
+    if not target.is_relative_to(home):
+        raise HTTPException(400, "Choose a path in the Linux home folder.")
+    path = share_path(share or share_host(), target.relative_to(home).as_posix())
+    launch = [path] if target.is_dir() or target.suffix.lower() in OPENABLE else ["explorer.exe", f'/select,"{path}"']
+    pc_run(client_pc(request), "launch", *launch, timeout=60)  # Office took 18 s to start over a slow link
+
+
+@app.post("/api/projects/explorer")
 def open_explorer(request: Request, body: ExplorerFolder):
-    if not WINDOWS or not request.scope.get(LOCAL_ACCESS):
+    if not WINDOWS:
+        folder = home_path(body.cwd)
+        if not folder.is_dir():
+            raise HTTPException(404, "Folder not found.")
+        open_linux_path(request, folder, body.share)
+        return {"opened": True}
+    if not request.scope.get(LOCAL_ACCESS):
         raise HTTPException(403, "Explorer requires the local Windows app.")
     if body.share:
         if body.cwd != "~" and not body.cwd.startswith("~/"):
@@ -3058,9 +3092,8 @@ CHAT_IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif"}
 
 
-@app.get("/api/chat-file")
-def chat_file(path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None):
-    """Only serve regular project documents and uploaded images, never arbitrary file URLs."""
+def workspace_path(path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None) -> Path:
+    """A file or folder in the session's project, or an uploaded image."""
     if session:
         pane = find_pane(session) if NAME_RE.fullmatch(session) else None
         cwd = pane["path"] if pane and not pane.get("host") else ""
@@ -3084,15 +3117,23 @@ def chat_file(path: str, session: str = "", agent: str = "", sid: str = "", prof
                 raise missing
         elif any(part.startswith(".") for part in file.relative_to(root).parts):
             raise missing
-        if not file.is_file():
+        if not file.is_file() and not file.is_dir():
             raise missing
     except (ValueError, OSError, RuntimeError):
         raise missing
+    return file
+
+
+@app.get("/api/chat-file")
+def chat_file(path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None):
+    """Only serve regular project documents and uploaded images, never arbitrary file URLs."""
+    file = workspace_path(path, session, agent, sid, profile)
+    image = CHAT_IMAGES.get(file.suffix.lower())
     text = file.suffix.lower() in {".sty", ".tex", ".md", ".txt", ".py", ".js", ".ts", ".css", ".json",
                                    ".csv", ".rst", ".c", ".h", ".cpp", ".rs", ".go", ".log", ".html", ".yaml",
                                    ".yml", ".toml", ".sh"} or file.name == "Makefile"
-    if not (image or text or file.suffix.lower() == ".pdf"):
-        raise missing
+    if not file.is_file() or not (image or text or file.suffix.lower() == ".pdf"):
+        raise HTTPException(404, "File unavailable in this workspace.")
     return FileResponse(file, media_type=image or ("text/plain" if text else "application/pdf"),
                         filename=file.name, content_disposition_type="inline",
                         headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff",
@@ -3101,10 +3142,36 @@ def chat_file(path: str, session: str = "", agent: str = "", sid: str = "", prof
 
 @app.get("/api/chat-file/info")
 def chat_file_info(path: str, session: str = "", agent: str = "", sid: str = "", profile: str | None = None):
-    file = Path(chat_file(path, session, agent, sid, profile).path)
+    file = workspace_path(path, session, agent, sid, profile)
+    try:
+        viewable = bool(chat_file(path, session, agent, sid, profile))
+    except HTTPException:
+        viewable = False
     home = HOME.resolve()
     return {"path": file.as_posix(), "homePath": file.relative_to(home).as_posix() if file.is_relative_to(home) else None,
-            "native": WINDOWS}
+            "native": WINDOWS, "viewable": viewable}
+
+
+@app.post("/api/chat-file/open")
+def open_chat_file(request: Request, path: str, session: str = "", agent: str = "", sid: str = "",
+                   profile: str | None = None, share: str = ""):
+    """Open a link's file with the PC's default app, or its folder in File Explorer, on the PC that clicked."""
+    if not WINDOWS:
+        open_linux_path(request, workspace_path(path, session, agent, sid, profile), share)
+        return {"opened": True}
+    if not request.scope.get(LOCAL_ACCESS):
+        raise HTTPException(403, "Open this file from the local Windows app.")
+    # share: `path` is relative to the Linux home, opened over Samba
+    file = Path(share_path(share, path) if share else workspace_path(path, session, agent, sid, profile))
+    try:
+        allow_foreground()
+        if file.is_dir() or file.suffix.lower() in OPENABLE:
+            os.startfile(str(file))
+        else:
+            subprocess.Popen(f'"{Path(os.environ["SystemRoot"]) / "explorer.exe"}" /select,"{file}"')
+    except OSError as exc:
+        raise HTTPException(400, "Could not open this file.") from exc
+    return {"opened": True}
 
 
 @app.post("/api/chat-file/sumatra")

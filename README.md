@@ -171,8 +171,10 @@ beside a folder in the sidebar. Press Enter to save. Clearing a project name res
 Names are shared across devices connected to the same Domus server. Sessions and files keep their names.
 
 **File Explorer.** Click a project name on Windows to open its folder. The arrow beside it
-expands or collapses the session list. Native Windows Domus opens Explorer directly. For a Windows
-browser connected to Linux, the optional Domus Explorer helper registers the `domus-folder` link
+expands or collapses the session list. Native Windows Domus opens Explorer directly. From a Windows
+browser connected to Linux, the server opens it on the PC that clicked when its `pc` command (the one
+behind **Agent PC**) reaches that PC. Otherwise the click copies the folder's path, and
+the optional Domus Explorer helper registers the `domus-folder` link
 type for the current Windows user. Build `windows/FolderLink.cs` as described in the source or
 run the supplied DomusExplorer.exe. Enter the hostname you use for `\\server\home` and choose
 **Enable Explorer links**. The helper only opens folders under that share. The browser may ask for
@@ -190,8 +192,10 @@ open/closed state are the same browser settings the desktop layout uses.
 Local links use the session host's project folder. Hidden paths, files outside the project
 (except uploaded images), and remote helper files are unavailable.
 
-**Open project documents.** Select a document link for browser viewing, copying its path, or
-opening it in VS Code. On a Windows PC connecting to a Linux server, this assumes the user's home
+**Open project documents.** On a Windows PC, click a document link to open it in that PC's default
+app, or a folder link to open File Explorer. Scripts, programs and other file types are only selected
+in File Explorer. Right-click a link for browser viewing, copying its path, or opening it in VS Code;
+other devices show these choices on a normal click. On a Windows PC connecting to a Linux server, this assumes the user's home
 directory is shared as `\\server\home` on the same hostname. Native Windows Domus can launch
 SumatraPDF from its standard install folders. For PDFs on a server, the optional
 `windows/install-pdf-handler.ps1` runs in Windows PowerShell on the viewing PC. It registers

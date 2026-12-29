@@ -85,7 +85,7 @@ async function check(browser, mobile) {
   await page.evaluate(() => (desk.on ? desk.panes[0].s : M).renderChat([
     {kind:"assistant",text:"[Project notes](example.pdf)"}
   ]));
-  await page.getByRole("link",{name:"Project notes"}).click();
+  await page.getByRole("link",{name:"Project notes"}).click({button:mobile ? "left" : "right"}); // on Windows a left click opens the file
   await page.getByText("View in browser",{exact:true}).waitFor();
   if (!mobile) {
     await page.getByText("Open in SumatraPDF",{exact:true}).waitFor();
