@@ -55,6 +55,12 @@ async function check(browser, {app = false, userAgent = WINDOWS_UA}) {
                                 : {session:"work", path:"deck.pptx", share:"100.64.0.7"}],
     ["/api/projects/explorer", {cwd:"~/project", share:"100.64.0.7"}]]);
   assert.equal(await page.evaluate(() => window.copied), undefined);
+  const paths = await page.evaluate(() => ["/p/a.tex:97", "server.py:12:5", "C:/p/a.tex:3-9", "/p/a.tex", "tel:0101234"].map(link => {
+    const el = document.createElement("div");
+    el.innerHTML = md(`[x](${link})`, {session:"work"});
+    return el.querySelector("a") && new URL(el.querySelector("a").href).searchParams.get("path");
+  }));
+  assert.deepEqual(paths, ["/p/a.tex", "server.py", "C:/p/a.tex", "/p/a.tex", null], "line numbers are not part of the path");
   await link.click({button:"right"});
   await menu.getByRole("button", {name:"Open in VS Code"}).waitFor();
   await menu.getByRole("button", {name:"Cancel"}).click();

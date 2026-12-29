@@ -3008,10 +3008,11 @@ async function openProjectFile(href) {
 }
 
 function chatLink(label, value, scope) {
-  const raw = value.replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"');
+  let raw = value.replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"');
   const web = /^https?:\/\//i.test(raw);
   let href = raw;
   if (!web) {
+    raw = raw.replace(/^(.*[./][^:]*):\d[\d:,-]*$/, "$1");  // agents link to file.tex:97
     if (!scope || /^(?!file:\/\/|[a-z]:[\\/])[a-z][\w+.-]*:/i.test(raw)) return null;
     try {
       let path = raw;
