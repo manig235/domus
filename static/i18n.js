@@ -57,6 +57,8 @@ const KO = {
   "New session": "새 세션",
   "Workspace": "작업 폴더",
   "New folder automatically": "새 폴더 자동 생성",
+  "Change": "변경",
+  "Choose a folder.": "폴더를 선택해 주세요.",
   "Existing folder": "기존 폴더",
   "Folder": "폴더",
   "Current folder": "현재 폴더",

@@ -443,7 +443,8 @@ def api_sessions():
         _turns.pop(gone, None)
         _unseen.pop(gone, None)
         _held.pop(gone, None)
-    result = {"sessions": sessions + [r.pane() for r in list(_remote.values())], "projectNames": _project_names}
+    result = {"sessions": sessions + [r.pane() for r in list(_remote.values())], "projectNames": _project_names,
+              "web": max((STATIC / f).stat().st_mtime_ns for f in ("index.html", "app.js", "app.css", "i18n.js")) // 10**6}
     if WINDOWS:
         result.update(windowsLocal=True, home=str(HOME), linuxServer=linux_target(), linuxState=linux_state())
     else:

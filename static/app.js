@@ -383,7 +383,9 @@ setupStart.addEventListener("click", () => {
 /* ------------------------------------------------------------ home */
 async function loadSessions() {
   try {
-    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", linuxState = null, home = "", shareHost: autoShare = "", coach: sharedCoach } = await api("/api/sessions");
+    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", linuxState = null, home = "", shareHost: autoShare = "", coach: sharedCoach, web } = await api("/api/sessions");
+    state.web ??= web;
+    state.stale = web !== state.web;
     if (!local) syncCoach(sharedCoach);
     if (local) showWindowsTools();
     state.linuxState = linuxState;
@@ -438,6 +440,12 @@ async function loadSessions() {
     $("#sessions").innerHTML = `<div class="empty"><div class="t-headline2">${t("Can't reach the server")}</div><div class="t-body2"></div></div>`;
     $("#sessions .t-body2").textContent = err.message;
   }
+}
+
+// The phone app keeps its page open for days, so without this it would never get an update.
+// Only from an idle home screen: a reload anywhere else would lose what is open.
+function reloadIfStale() {
+  if (state.stale && homeOn() && !openSheetEl && !state.pendingShare && !$("dialog[open], .inline-edit") && $("#sub-view").hidden) location.reload();
 }
 
 const STATUS = {
@@ -919,7 +927,7 @@ profileEditor.addEventListener("submit", (event) => {
   });
 });
 
-$("#btn-refresh").addEventListener("click", () => { buzz(); loadSessions(); loadAccounts(); loadHistory(); loadUsage(); });
+$("#btn-refresh").addEventListener("click", () => { buzz(); loadSessions().then(reloadIfStale); loadAccounts(); loadHistory(); loadUsage(); });
 
 /* ------------------------------------------------------------ new session */
 const form = { question: $("#new-question"), dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "", pc: "" };
@@ -944,6 +952,12 @@ function uniqueName(n, pc = form.pc, debate = false) {
   return n;
 }
 
+const debateSummary = $("#debate-summary");
+debateSummary.onclick = () => {
+  debateSummary.setAttribute("aria-expanded", String($("#new-details").hidden));
+  validateNew();
+};
+
 function validateNew() {
   const name = form.name.value.trim();
   const debate = form.account === "debate";
@@ -956,9 +970,20 @@ function validateNew() {
     : name && !valid ? t("Letters, numbers, - and _ only (max 40).") : t("Letters, numbers, - and _ only.");
   msg.classList.toggle("negative", !!name && !ok);
   $("#new-name-field").classList.toggle("invalid", !!name && !ok);
-  $("#workspace-preview").textContent = !form.autoFolder ? "" : debate ? t("Uses ~/Domus/debates")
+  const missingFolder = !form.autoFolder && !form.dir.value.trim();
+  const preview = $("#workspace-preview");
+  const warnFolder = !debateSummary.hidden && missingFolder;
+  preview.hidden = !form.autoFolder && !warnFolder;
+  preview.classList.toggle("negative", warnFolder);
+  preview.textContent = warnFolder ? t("Choose a folder.") : !form.autoFolder ? "" : debate ? t("Uses ~/Domus/debates")
     : ok ? t("Creates ~/Domus/{name} (numbered if taken)", { name }) : "";
-  $("#btn-create").disabled = form.creating || !ok || (!form.autoFolder && !form.dir.value.trim()) || (debate && !form.question.value.trim());
+  if (!debateSummary.hidden) {
+    const folder = form.autoFolder ? "~/Domus/debates" : form.dir.value.trim();
+    debateSummary.firstElementChild.textContent = `${name || t("Session name")} · ${folder || t("Folder")}`;
+    if (!ok || missingFolder) debateSummary.setAttribute("aria-expanded", "true");
+    $("#new-details").hidden = debateSummary.getAttribute("aria-expanded") !== "true";
+  }
+  $("#btn-create").disabled = form.creating || !ok || missingFolder || (debate && !form.question.value.trim());
   return !$("#btn-create").disabled;
 }
 
@@ -993,6 +1018,18 @@ function renderAccountChips() {
   $("#account-chips").innerHTML = Object.entries(choices).map(([id, label]) =>
     `<button type="button" class="chip${desk.on ? " agent-chip" : ""}" data-acc="${id}" aria-pressed="${id === agent}"
       ${desk.on ? `aria-label="${label}" title="${label}"` : ""}>${desk.on ? I[id] : esc(label)}</button>`).join("");
+  // Keep reading and tab order in sync without moving fields on account refresh.
+  const phoneDebate = debate && !desk.on;
+  if (phoneDebate !== $("#form-new").classList.contains("phone-debate")) {
+    debateSummary.hidden = !phoneDebate;
+    $("#form-new").classList.toggle("phone-debate", phoneDebate);
+    if (phoneDebate) debateSummary.after($("#new-details"));
+    else {
+      $("#form-new").prepend($("#new-details"));
+      $("#new-details").hidden = false;
+    }
+    $(phoneDebate ? "#question-field" : "#run-field").append($("#account-msg"));
+  }
   const wasDebate = !form.question.disabled;
   if (debate !== wasDebate) {
     $("#question-field").hidden = form.question.disabled = !debate;
@@ -1037,6 +1074,10 @@ $("#account-chips").addEventListener("click", (e) => {
   if (acc !== accAgent(form.account)) form.model = form.effort = form.profile = "";
   form.account = acc === "claude" ? "auto" : acc;
   renderAccountChips();
+  if (!debateSummary.hidden) {
+    $("#form-new").scrollTop = 0;
+    form.question.focus({ preventScroll: true });
+  }
 });
 
 function suggestName() {
@@ -1065,7 +1106,6 @@ function workspaceMode(auto) {
   $("#auto-folder").setAttribute("aria-pressed", String(auto));
   $("#existing-folder").setAttribute("aria-pressed", String(!auto));
   $("#folder-picker").hidden = auto;
-  $("#workspace-preview").hidden = !auto;
   if (!form.nameTouched) suggestName();
   if (!auto) loadBrowse(form.dir.value);
   validateNew();
@@ -1091,6 +1131,8 @@ async function openNewSession(dir, account = "auto") {
   form.model = form.effort = form.profile = "";
   form.autoFolder = typeof dir !== "string"; // also called as a click handler
   form.dir.value = form.autoFolder ? "~" : dir;
+  debateSummary.setAttribute("aria-expanded", "false");
+  if (account === "debate") suggestName();
   renderAccountChips();
   browse.hidden = false;
   $("#browse-hidden").setAttribute("aria-pressed", "false");
@@ -2612,7 +2654,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#sub
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
   for (const s of openSessions()) if (s.want && (!s.ws || s.ws.readyState > WebSocket.OPEN)) { s.retry = 0; s.connect(); }
-  if (!state.current) { loadSessions(); }
+  if (!state.current) loadSessions().then(reloadIfStale);
 });
 
 /* key bar */
@@ -3371,7 +3413,7 @@ function showHome() {
   state.current = null;
   files.path = null;
   activate("view-home");
-  loadSessions();
+  loadSessions().then(reloadIfStale);
   loadHistory();
   loadUsage();
 }

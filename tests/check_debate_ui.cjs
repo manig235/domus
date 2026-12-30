@@ -63,9 +63,47 @@ async function check(browser, phone) {
     await page.evaluate(() => { closeSheet(); place("linux:old"); });
   }
   const open = () => phone ? page.click("#btn-new") : page.evaluate(() => openNewSession("linux:~/project"));
+  const summary = page.locator("#debate-summary");
+  const order = async (...selectors) => {
+    let bottom = 0;
+    for (const selector of selectors) {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(box && box.y >= bottom - 1, selector + " out of order");
+      bottom = box.y + box.height;
+    }
+    return bottom;
+  };
   await open();
   await debate.click();
   if (phone) {
+    assert.ok(await q.evaluate(e => e === document.activeElement));
+    assert.equal(await summary.getAttribute("aria-expanded"), "false");
+    assert.ok(await name.isHidden());
+    assert.equal(await summary.locator("span").textContent(), await name.inputValue() + " · ~/Domus/debates");
+    await order("#account-chips", "#new-question", "#account-msg", "#debate-summary", "#btn-create");
+    assert.ok((await q.boundingBox()).height >= 115);
+    await shot("collapsed");
+    await summary.press("Enter");
+    assert.equal(await summary.getAttribute("aria-expanded"), "true");
+    await order("#debate-summary", "#auto-folder", "#new-name");
+    await shot("expanded");
+    await q.fill(question);
+    await q.evaluate(e => e.setSelectionRange(4, 4));
+    await page.evaluate(() => loadAccounts());
+    assert.equal(await q.inputValue(), question);
+    assert.ok(await q.evaluate(e => e === document.activeElement && e.selectionStart === 4 && e.selectionEnd === 4));
+    assert.ok(await name.isVisible());
+    await summary.click();
+    assert.ok(await name.isHidden());
+    await page.setViewportSize({width:360,height:430});
+    await page.click('[data-acc="codex"]');
+    await debate.click();
+    assert.equal(await page.locator("#form-new").evaluate(e => e.scrollTop), 0);
+    assert.ok(await order("#account-chips", "#new-question", "#btn-create") <= 430);
+    const area = await page.locator("#form-new").boundingBox(), input = await q.boundingBox();
+    assert.ok(input.y + input.height <= area.y + area.height);
+    await shot("small");
+    await page.setViewportSize({width:390,height:844});
     available = undefined;
     await page.evaluate(() => loadAccounts());
     assert.equal(await debate.count(), 0);
@@ -86,8 +124,17 @@ async function check(browser, phone) {
   assert.ok(await q.isHidden());
   assert.match(await name.inputValue(), /^session-/);
   for (const id of ["agent-opts","session-profiles","project-name-field"]) assert.ok(await page.isVisible("#"+id));
+  if (phone) {
+    assert.ok(await summary.isHidden());
+    await order("#auto-folder", "#new-name", "#account-chips");
+  }
   await name.fill("a".repeat(34));
   await debate.click();
+  if (phone) {
+    assert.ok(await name.isVisible());
+    await summary.click();
+    assert.equal(await summary.getAttribute("aria-expanded"), "true");
+  }
   assert.match(await page.innerText("#new-name-msg"), /33/);
   assert.ok(await create.isDisabled());
   for (const used of ["old","taken"]) {
@@ -95,6 +142,7 @@ async function check(browser, phone) {
     assert.ok(await create.isDisabled());
   }
   await name.fill("layout");
+  if (phone) assert.equal(await summary.locator("span").textContent(), "layout · ~/Domus/debates");
   assert.ok(await create.isEnabled());
   for (const colorScheme of ["light","dark"]) {
     await page.emulateMedia({colorScheme});
@@ -194,7 +242,27 @@ async function check(browser, phone) {
   await open();
   await debate.click();
   assert.equal(await q.inputValue(), "");
-  if (!phone) {
+  if (phone) {
+    assert.ok(await name.isHidden());
+    await summary.click();
+    await page.evaluate(() => closeSheet());
+    await page.click('#sessions [data-new="~/project"]');
+    await debate.click();
+    assert.ok(await name.isHidden());
+    assert.equal(await summary.locator("span").textContent(), await name.inputValue() + " · ~/project");
+    await summary.click();
+    await name.fill("custom");
+    await q.fill(question);
+    await page.fill("#new-dir", "");
+    assert.ok(await page.isVisible("#workspace-preview.negative"));
+    await summary.click();
+    assert.ok(await name.isVisible());
+    assert.ok(await create.isDisabled());
+    await page.fill("#new-dir", "~/other");
+    assert.ok(await create.isEnabled());
+    await summary.click();
+    assert.equal(await summary.locator("span").textContent(), "custom · ~/other");
+  } else {
     await name.fill("failed");
     await q.fill(question);
     await create.click();
