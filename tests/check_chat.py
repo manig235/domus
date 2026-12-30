@@ -1,4 +1,5 @@
 """Plain asserts for the codex/agy chat parsers and the agent heuristic: .venv/bin/python tests/check_chat.py"""
+import shlex
 import json
 import os
 import sys
@@ -288,6 +289,7 @@ for agent, bad in [("claude", "ultra"), ("codex", "high; rm -rf ~"), ("gemini", 
         raise AssertionError(f"accepted {agent} {bad}")
     except server.HTTPException:
         pass
+assert server.agent_command("auto", "/c", system="it's $(x)") == "/c run -- --append-system-prompt " + shlex.quote("it's $(x)")
 assert server.agent_command("auto", "/c", "opus", effort="max") == "/c run -- --model opus --effort max"
 assert server.agent_command("auto", "/c", resume=u, effort="low") == f"/c run -- --effort low --resume {u}"
 assert server.agent_command("codex", "/x", "gpt-6.2-sol", effort="xhigh") == "/x --no-alt-screen -m gpt-6.2-sol -c model_reasoning_effort=xhigh"

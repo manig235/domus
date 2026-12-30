@@ -15,10 +15,10 @@ assert not debate.ready("> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navig
 assert not debate.ready("Do you want to proceed?\n❯ 1. Yes\n  2. No\n Esc to cancel")
 assert not debate.ready("") and not debate.ready("user@host:~$ ")
 
-assert debate.decision("Summary\n\nNEXT: CONTINUE") == ("Summary", True)
-assert debate.decision("Verdict (1).\n**NEXT: FINISH**\n") == ("Verdict (1).", False)
-assert debate.decision("No line at all") == ("No line at all", False)  # never loops on a missing line
-assert debate.decision("NEXT: CONTINUE was wrong, so I finish") == ("NEXT: CONTINUE was wrong, so I finish", False)
+assert debate.decision("Summary\n\nNEXT: CONTINUE") == ("Summary", "CONTINUE")
+assert debate.decision("Verdict (1).\n**NEXT: FINISH**\n") == ("Verdict (1).", "FINISH")
+assert debate.decision("No line at all") == ("No line at all", "")  # never loops on a missing line
+assert debate.decision("NEXT: CONTINUE was wrong, so I finish") == ("NEXT: CONTINUE was wrong, so I finish", "")
 
 assert debate.others({"claude": "a", "codex": "b"}, "claude") == "## Codex\nb"
 
@@ -58,6 +58,24 @@ now = iter([({"state": "waiting", "ts": 1}, done)] * 9 + [(None, done)] * 10)
 with patch.object(debate, "call", call), patch.object(debate.time, "sleep"), \
         patch.object(debate, "screen", side_effect=lambda _: next(screens)), patch.object(debate.time, "time", side_effect=lambda: next(clock)):
     assert debate.reply("s", 1, 0) == "second"
+
+# the question typed to Main: another session's transcript, a plain answer or an unfinished turn does not start the debate
+START = {"kind": "assistant", "text": "Which is better, a or b?\n\nNEXT: START"}
+hello = [{"kind": "user", "text": "hi"}, {"kind": "assistant", "text": "What should they debate?"}]
+now = iter([(None, [user, START]), ({"state": "running", "ts": 1}, [user, START]), ({"state": "done", "ts": 2}, hello),
+            ({"state": "waiting", "ts": 3}, hello), (None, [*hello, {"kind": "user", "text": "a or b?"}, START])])
+with patch.object(debate, "call", call), patch.object(debate.time, "sleep"):
+    assert debate.question_for("s") == "hi\n\na or b?\n\nThe question as Main understood it: Which is better, a or b?"
+    with patch.object(debate, "call", return_value={"sessions": []}):
+        assert debate.question_for("s") == ""
+
+# Main closed before a question: only the idle debaters this run opened are ended, and nothing is saved
+with patch.object(debate, "call", return_value={"sessions": []}), patch.object(debate, "tmux"), patch.object(debate.time, "sleep"), \
+        patch.object(debate.signal, "signal"), patch.object(debate.subprocess, "run") as ran, patch.object(debate, "save") as saved, \
+        patch.object(sys, "argv", ["debate", "--name", "d"]):
+    debate.main()
+assert [c.args[0][-1] for c in ran.call_args_list if "kill-session" in c.args[0]] == ["=d-claude", "=d-codex", "=d-gemini"]
+assert not saved.called
 
 refused, cut = debate.urllib.error.URLError(ConnectionRefusedError(111)), ConnectionResetError(104)
 for body, errors, tries in ((None, [refused, cut], 3), ({}, [refused], 2), ({}, [cut], 1)):

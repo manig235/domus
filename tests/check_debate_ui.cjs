@@ -2,6 +2,10 @@
 const {chromium} = require("playwright");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const {execFileSync} = require("node:child_process");
+const prompts = JSON.parse(execFileSync("python3", ["-c", `import json, debate as d
+print(json.dumps([d.RULES.format(me="Claude", question="SECRET"), d.NEXT.format(n=2, others="SECRET", main="x"), d.JUDGE.format(n=3, rounds=5, replies="SECRET")]))`],
+  {cwd:path.join(__dirname, ".."), encoding:"utf8"}));
 
 async function check(browser, phone) {
   const page = await browser.newPage({viewport:phone ? {width:390,height:844} : {width:1440,height:900},
@@ -9,7 +13,6 @@ async function check(browser, phone) {
   page.setDefaultTimeout(5000);
   const errors = [], posts = [];
   const pre = phone ? "" : "linux:", api = phone ? "/api" : "/api/linux";
-  const question = "Should we keep the current layout?\nConsider phone and desktop use.";
   const live = (name, agent = "claude") => ({name, agent, command:agent, path:name.startsWith("layout") ? "~/Domus/debates" : "~/project", activity:Math.floor(Date.now()/1000)});
   let available = true, created, rows, polls = 0;
   page.on("pageerror", e => errors.push(e.message));
@@ -36,13 +39,13 @@ async function check(browser, phone) {
       const sessions = [live("old"), live("taken-codex")];
       if (created) {
         sessions.push(live(created.name, "shell"));
-        if (created.name !== "failed") for (const name of created.debaters.slice(0, ++polls)) sessions.push(live(name, name.split("-").pop().replace("main", "claude")));
+        if (created.name !== "failed") for (const name of created.debaters.slice(0, ++polls)) sessions.push(({...live(name, name.split("-").pop().replace("main", "claude")), debate:created.name})) ;
       }
       return route.fulfill({json:{sessions}});
     }
     if (p === "/api/sessions") return route.fulfill({json:{sessions:[], windowsLocal:true, linuxServer:"mock"}});
     if (p.endsWith("/browse")) return route.fulfill({json:{path:"~/project",dirs:[]}});
-    if (p.endsWith("/chat")) return route.fulfill({json:{transcript:true,messages:[{kind:"user",text:question}]}});
+    if (p.endsWith("/chat")) return route.fulfill({json:{transcript:null,messages:[]}});
     return route.fulfill({json:{profiles:[], claude:[], tools:{}, folders:[], messages:[], same:true}});
   });
   await page.addInitScript(() => {
@@ -55,7 +58,7 @@ async function check(browser, phone) {
     `debate-${phone ? "phone" : "desktop"}-${name}.png`), animations:"disabled"});
   await page.goto("http://domus.test/");
   await page.waitForFunction(name => !!sessionInfo(name), pre + "old");
-  const debate = page.locator('[data-acc="debate"]'), q = page.locator("#new-question");
+  const debate = page.locator('[data-acc="debate"]');
   const create = page.locator("#btn-create"), name = page.locator("#new-name");
   if (!phone) {
     await page.click("#desk-new");
@@ -63,47 +66,9 @@ async function check(browser, phone) {
     await page.evaluate(() => { closeSheet(); place("linux:old"); });
   }
   const open = () => phone ? page.click("#btn-new") : page.evaluate(() => openNewSession("linux:~/project"));
-  const summary = page.locator("#debate-summary");
-  const order = async (...selectors) => {
-    let bottom = 0;
-    for (const selector of selectors) {
-      const box = await page.locator(selector).boundingBox();
-      assert.ok(box && box.y >= bottom - 1, selector + " out of order");
-      bottom = box.y + box.height;
-    }
-    return bottom;
-  };
   await open();
   await debate.click();
   if (phone) {
-    assert.ok(await q.evaluate(e => e === document.activeElement));
-    assert.equal(await summary.getAttribute("aria-expanded"), "false");
-    assert.ok(await name.isHidden());
-    assert.equal(await summary.locator("span").textContent(), await name.inputValue() + " · ~/Domus/debates");
-    await order("#account-chips", "#new-question", "#account-msg", "#debate-summary", "#btn-create");
-    assert.ok((await q.boundingBox()).height >= 115);
-    await shot("collapsed");
-    await summary.press("Enter");
-    assert.equal(await summary.getAttribute("aria-expanded"), "true");
-    await order("#debate-summary", "#auto-folder", "#new-name");
-    await shot("expanded");
-    await q.fill(question);
-    await q.evaluate(e => e.setSelectionRange(4, 4));
-    await page.evaluate(() => loadAccounts());
-    assert.equal(await q.inputValue(), question);
-    assert.ok(await q.evaluate(e => e === document.activeElement && e.selectionStart === 4 && e.selectionEnd === 4));
-    assert.ok(await name.isVisible());
-    await summary.click();
-    assert.ok(await name.isHidden());
-    await page.setViewportSize({width:360,height:430});
-    await page.click('[data-acc="codex"]');
-    await debate.click();
-    assert.equal(await page.locator("#form-new").evaluate(e => e.scrollTop), 0);
-    assert.ok(await order("#account-chips", "#new-question", "#btn-create") <= 430);
-    const area = await page.locator("#form-new").boundingBox(), input = await q.boundingBox();
-    assert.ok(input.y + input.height <= area.y + area.height);
-    await shot("small");
-    await page.setViewportSize({width:390,height:844});
     available = undefined;
     await page.evaluate(() => loadAccounts());
     assert.equal(await debate.count(), 0);
@@ -114,27 +79,13 @@ async function check(browser, phone) {
   } else await page.click("#auto-folder");
   assert.match(await name.inputValue(), /^debate-/);
   assert.match(await page.innerText("#workspace-preview"), /~\/Domus\/debates/);
-  assert.equal(await q.getAttribute("maxlength"), "4000");
-  assert.equal(await q.isVisible(), true);
   for (const id of ["agent-opts","session-profiles","project-name-field"]) assert.equal(await page.isVisible("#"+id), false);
-  await q.fill("   ");
-  assert.ok(await create.isDisabled());
-  await q.fill(question);
+  assert.ok(await create.isEnabled()); // the question comes later, in Main
   await page.click('[data-acc="codex"]');
-  assert.ok(await q.isHidden());
   assert.match(await name.inputValue(), /^session-/);
   for (const id of ["agent-opts","session-profiles","project-name-field"]) assert.ok(await page.isVisible("#"+id));
-  if (phone) {
-    assert.ok(await summary.isHidden());
-    await order("#auto-folder", "#new-name", "#account-chips");
-  }
   await name.fill("a".repeat(34));
   await debate.click();
-  if (phone) {
-    assert.ok(await name.isVisible());
-    await summary.click();
-    assert.equal(await summary.getAttribute("aria-expanded"), "true");
-  }
   assert.match(await page.innerText("#new-name-msg"), /33/);
   assert.ok(await create.isDisabled());
   for (const used of ["old","taken"]) {
@@ -142,7 +93,6 @@ async function check(browser, phone) {
     assert.ok(await create.isDisabled());
   }
   await name.fill("layout");
-  if (phone) assert.equal(await summary.locator("span").textContent(), "layout · ~/Domus/debates");
   assert.ok(await create.isEnabled());
   for (const colorScheme of ["light","dark"]) {
     await page.emulateMedia({colorScheme});
@@ -152,11 +102,10 @@ async function check(browser, phone) {
   await create.dblclick();
   await page.waitForFunction(() => !form.creating);
   assert.equal(posts.length, 1);
-  assert.equal(await q.inputValue(), question);
   await create.dblclick();
   await page.waitForFunction(name => (desk.on ? desk.panes[0].s : M).name === name, pre + "layout-main");
   assert.equal(posts.length, 2);
-  assert.deepEqual(posts[1], {name:"layout", account:"debate", question, auto_folder:true, dir:phone ? "~" : "~/project"});
+  assert.deepEqual(posts[1], {name:"layout", account:"debate", auto_folder:true, dir:phone ? "~" : "~/project"});
   if (!phone) {
     await page.evaluate(() => loadSessions());
     assert.deepEqual(await page.evaluate(() => desk.panes.slice(0,desk.preset).map(p => p.s.name)), created.debaters.map(n => pre+n));
@@ -164,7 +113,21 @@ async function check(browser, phone) {
   }
   await page.locator("#toast.show").waitFor({state:"detached"});
   await page.waitForTimeout(400);
+  const empty = page.getByText(phone ? "무엇을 토론할까요?" : "What should they debate?");
+  await empty.first().waitFor();
+  assert.equal(await empty.count(), 1); // Main only, not the Claude debater
   await shot("result");
+  const chat = await page.evaluate(prompts => {
+    const s = desk.on ? desk.panes[0].s : M;
+    s.renderChat([{kind:"user",text:"Tabs or spaces?"}, {kind:"assistant",text:"Tabs or spaces, for a team?\n\n**NEXT: START**"},
+      ...prompts.flatMap(text => [{kind:"user",text}, {kind:"assistant",text:"Answer (1).\n\nNEXT: CONTINUE"}])]);
+    return s.el.list.innerText;
+  }, prompts);
+  assert.doesNotMatch(chat, /SECRET|word for word|NEXT:/);
+  assert.match(chat, /Tabs or spaces\?/); // what the user typed stays
+  for (const n of [1, 2, 3]) assert.ok(chat.includes(phone ? n + "라운드" : "Round " + n), chat);
+  assert.equal(chat.split("Answer (1).").length, 4);
+  await shot("rounds");
   if (phone) await page.evaluate(() => goHome());
 
   const member = (agent, state) => ({...live(agent === "shell" ? "layout" : "layout-"+agent, agent),
@@ -241,30 +204,8 @@ async function check(browser, phone) {
   rows = undefined;
   await open();
   await debate.click();
-  assert.equal(await q.inputValue(), "");
-  if (phone) {
-    assert.ok(await name.isHidden());
-    await summary.click();
-    await page.evaluate(() => closeSheet());
-    await page.click('#sessions [data-new="~/project"]');
-    await debate.click();
-    assert.ok(await name.isHidden());
-    assert.equal(await summary.locator("span").textContent(), await name.inputValue() + " · ~/project");
-    await summary.click();
-    await name.fill("custom");
-    await q.fill(question);
-    await page.fill("#new-dir", "");
-    assert.ok(await page.isVisible("#workspace-preview.negative"));
-    await summary.click();
-    assert.ok(await name.isVisible());
-    assert.ok(await create.isDisabled());
-    await page.fill("#new-dir", "~/other");
-    assert.ok(await create.isEnabled());
-    await summary.click();
-    assert.equal(await summary.locator("span").textContent(), "custom · ~/other");
-  } else {
+  if (!phone) {
     await name.fill("failed");
-    await q.fill(question);
     await create.click();
     await page.waitForFunction(() => desk.panes.some(p => p.s.name === "linux:failed" && p.s.mode === "term"), null, {timeout:18000});
   }

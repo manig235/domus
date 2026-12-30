@@ -53,10 +53,12 @@ class Profiles(unittest.TestCase):
             self.assertIn(str(self.root / "Domus" / "debates"), args)
             script = shlex.split(args[10].split(" || ")[0])
             self.assertEqual(script[1:], [str(server.DEBATE), "--name", "d", "--", "a; $(b) 'c'?"])
+            start(auto_folder=True, question=" ")  # typed to Main later
+            self.assertEqual(shlex.split(self.tmux.call_args.args[10].split(" || ")[0])[1:], [str(server.DEBATE), "--name", "d"])
             start(auto_folder=True)  # the same folder again, so it is trusted only once
             self.assertIn(str(self.root / "Domus" / "debates"), self.tmux.call_args.args)
             self.tmux.reset_mock()
-            for bad in ({"question": "  "}, {"name": "x" * 34}, {"dir": "~/missing"}, {"dir": "/etc"}):
+            for bad in ({"name": "x" * 34}, {"dir": "~/missing"}, {"dir": "/etc"}):
                 with self.assertRaises(server.HTTPException, msg=bad):
                     start(**bad)
             with patch.object(server, "session_exists", side_effect=lambda n: n == "d-codex"), self.assertRaises(server.HTTPException):

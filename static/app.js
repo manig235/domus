@@ -930,7 +930,7 @@ profileEditor.addEventListener("submit", (event) => {
 $("#btn-refresh").addEventListener("click", () => { buzz(); loadSessions().then(reloadIfStale); loadAccounts(); loadHistory(); loadUsage(); });
 
 /* ------------------------------------------------------------ new session */
-const form = { question: $("#new-question"), dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "", pc: "" };
+const form = { dir: $("#new-dir"), name: $("#new-name"), nameTouched: false, account: "auto", profile: "", model: "", effort: "", pc: "" };
 const accAgent = (acc) => (["codex", "gemini", "shell", "debate"].includes(acc) ? acc : "claude");
 
 const baseName = (p) => p.replaceAll("\\", "/").replace(/\/+$/, "").split("/").pop().replace(/^~$/, "").replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -952,12 +952,6 @@ function uniqueName(n, pc = form.pc, debate = false) {
   return n;
 }
 
-const debateSummary = $("#debate-summary");
-debateSummary.onclick = () => {
-  debateSummary.setAttribute("aria-expanded", String($("#new-details").hidden));
-  validateNew();
-};
-
 function validateNew() {
   const name = form.name.value.trim();
   const debate = form.account === "debate";
@@ -970,20 +964,9 @@ function validateNew() {
     : name && !valid ? t("Letters, numbers, - and _ only (max 40).") : t("Letters, numbers, - and _ only.");
   msg.classList.toggle("negative", !!name && !ok);
   $("#new-name-field").classList.toggle("invalid", !!name && !ok);
-  const missingFolder = !form.autoFolder && !form.dir.value.trim();
-  const preview = $("#workspace-preview");
-  const warnFolder = !debateSummary.hidden && missingFolder;
-  preview.hidden = !form.autoFolder && !warnFolder;
-  preview.classList.toggle("negative", warnFolder);
-  preview.textContent = warnFolder ? t("Choose a folder.") : !form.autoFolder ? "" : debate ? t("Uses ~/Domus/debates")
+  $("#workspace-preview").textContent = !form.autoFolder ? "" : debate ? t("Uses ~/Domus/debates")
     : ok ? t("Creates ~/Domus/{name} (numbered if taken)", { name }) : "";
-  if (!debateSummary.hidden) {
-    const folder = form.autoFolder ? "~/Domus/debates" : form.dir.value.trim();
-    debateSummary.firstElementChild.textContent = `${name || t("Session name")} · ${folder || t("Folder")}`;
-    if (!ok || missingFolder) debateSummary.setAttribute("aria-expanded", "true");
-    $("#new-details").hidden = debateSummary.getAttribute("aria-expanded") !== "true";
-  }
-  $("#btn-create").disabled = form.creating || !ok || missingFolder || (debate && !form.question.value.trim());
+  $("#btn-create").disabled = form.creating || !ok || (!form.autoFolder && !form.dir.value.trim());
   return !$("#btn-create").disabled;
 }
 
@@ -1005,7 +988,7 @@ $("#agent-opts").addEventListener("click", (e) => {
 });
 
 const AGENT_HINT = {
-  debate: t("Claude, Codex and Antigravity debate for up to 5 rounds, using quota on all three. A neutral Main session sums up each round. You’ll get an alert with the verdict, or when Main needs your answer."),
+  debate: t("Opens a neutral Main session where you type your question. Claude, Codex and Antigravity then debate it for up to 5 rounds, using quota on all three. You’ll get an alert with the verdict, or when Main needs your answer."),
   claude: t("Uses your Claude CLI login."), codex: t("Runs Codex CLI."), gemini: t("Runs Antigravity CLI (agy)."), shell: t("A plain login shell, no agent.") };
 
 function renderAccountChips() {
@@ -1018,23 +1001,10 @@ function renderAccountChips() {
   $("#account-chips").innerHTML = Object.entries(choices).map(([id, label]) =>
     `<button type="button" class="chip${desk.on ? " agent-chip" : ""}" data-acc="${id}" aria-pressed="${id === agent}"
       ${desk.on ? `aria-label="${label}" title="${label}"` : ""}>${desk.on ? I[id] : esc(label)}</button>`).join("");
-  // Keep reading and tab order in sync without moving fields on account refresh.
-  const phoneDebate = debate && !desk.on;
-  if (phoneDebate !== $("#form-new").classList.contains("phone-debate")) {
-    debateSummary.hidden = !phoneDebate;
-    $("#form-new").classList.toggle("phone-debate", phoneDebate);
-    if (phoneDebate) debateSummary.after($("#new-details"));
-    else {
-      $("#form-new").prepend($("#new-details"));
-      $("#new-details").hidden = false;
-    }
-    $(phoneDebate ? "#question-field" : "#run-field").append($("#account-msg"));
-  }
-  const wasDebate = !form.question.disabled;
-  if (debate !== wasDebate) {
-    $("#question-field").hidden = form.question.disabled = !debate;
+  const maxLength = debate ? 33 : 40;
+  if (form.name.maxLength !== maxLength) {
     $("#project-name-field").hidden = debate || !form.autoFolder;
-    form.name.maxLength = debate ? 33 : 40;
+    form.name.maxLength = maxLength;
     if (!form.nameTouched) suggestName();
   }
   validateNew();
@@ -1074,10 +1044,6 @@ $("#account-chips").addEventListener("click", (e) => {
   if (acc !== accAgent(form.account)) form.model = form.effort = form.profile = "";
   form.account = acc === "claude" ? "auto" : acc;
   renderAccountChips();
-  if (!debateSummary.hidden) {
-    $("#form-new").scrollTop = 0;
-    form.question.focus({ preventScroll: true });
-  }
 });
 
 function suggestName() {
@@ -1106,6 +1072,7 @@ function workspaceMode(auto) {
   $("#auto-folder").setAttribute("aria-pressed", String(auto));
   $("#existing-folder").setAttribute("aria-pressed", String(!auto));
   $("#folder-picker").hidden = auto;
+  $("#workspace-preview").hidden = !auto;
   if (!form.nameTouched) suggestName();
   if (!auto) loadBrowse(form.dir.value);
   validateNew();
@@ -1131,8 +1098,6 @@ async function openNewSession(dir, account = "auto") {
   form.model = form.effort = form.profile = "";
   form.autoFolder = typeof dir !== "string"; // also called as a click handler
   form.dir.value = form.autoFolder ? "~" : dir;
-  debateSummary.setAttribute("aria-expanded", "false");
-  if (account === "debate") suggestName();
   renderAccountChips();
   browse.hidden = false;
   $("#browse-hidden").setAttribute("aria-pressed", "false");
@@ -1207,7 +1172,6 @@ form.dir.addEventListener("input", () => {
   clearTimeout(browse.typing);
   browse.typing = setTimeout(() => loadBrowse(form.dir.value.trim() || "~", true), 300);
 });
-form.question.addEventListener("input", validateNew);
 form.name.addEventListener("input", () => { form.nameTouched = form.name.value.length > 0; validateNew(); });
 $("#form-new").addEventListener("submit", (e) => { e.preventDefault(); if (!$("#btn-create").disabled) createSession(); });
 
@@ -1223,14 +1187,11 @@ async function createSession() {
     const { name: created, debaters } = await api(pcApi(form.pc, "/api/sessions"), {
       method: "POST",
       body: JSON.stringify({ name: form.name.value.trim(), auto_folder: form.autoFolder, dir: form.dir.value.trim(), account: form.account,
-        ...(debate ? { question: form.question.value.trim() } : { profile: form.profile, model: form.model, effort: form.effort }) }),
+        ...(debate ? {} : { profile: form.profile, model: form.model, effort: form.effort }) }),
     });
     const name = pre + created;
     closeSheet();
-    if (debate) {
-      form.question.value = "";
-      return openDebate(name, debaters.map(n => pre + n));
-    }
+    if (debate) return openDebate(name, debaters.map(n => pre + n));
     await loadSessions();
     useFolder(name);
     if (project) {
@@ -1549,8 +1510,8 @@ class Sess {
       const data = await api(`/api/sessions/${encodeURIComponent(this.name)}/chat?transcript=1`);
       if (this.historyView !== view) return;
       const text = (data.messages || [])
-        .filter(m => m.kind === "user" || m.kind === "assistant")
-        .map(m => `${m.kind === "user" ? t("You") : t("Assistant")}\n${m.text}`).join("\n\n");
+        .filter(m => m.kind === "assistant" || (m.kind === "user" && !debateRound(m.text)))
+        .map(m => `${m.kind === "user" ? t("You") : t("Assistant")}\n${m.text.replace(DEBATE_STEP, "")}`).join("\n\n");
       view.textContent = text || t("No conversation messages yet.");
       view.scrollTop = view.scrollHeight - view.clientHeight - 80;
     } catch {
@@ -2144,12 +2105,14 @@ class Sess {
         const last = group[group.length - 1];
         html.push(`<details class="tools" data-key="${esc(key)}"${this.openGroups.has(key) ? " open" : ""}><summary>${t("{n} tool calls", { n: group.length })}${errs ? " · " + t("{n} failed", { n: errs }) : ""} · <b>${esc(last.name)}</b> ${esc(last.text)}</summary>${group.map(toolRow).join("")}</details>`);
       } else if (m.kind === "user") {
+        const round = debateRound(m.text);
+        if (round) { html.push(`<div class="note">${t("Round {n}", { n: round })}</div>`); continue; }
         const previews = (m.previews || []).map(src => `<img class="chat-image" loading="lazy" src="${esc(src)}" alt="${t("Attached image")}">`).join("");
         const img = m.images ? `<span class="img">📷 ${m.images > 1 ? t("{n} images", { n: m.images }) : t("image")}</span>${m.text ? "\n" : ""}` : "";
         html.push(`<div class="bubble me">${img}${previews}${inline(esc(m.text), scope, false)}</div>`);
         if (m.fb) html.push(fbHTML(m.fb, `fb|${m.ts}|${i}`, this.openGroups));
       } else if (m.kind === "assistant") {
-        html.push(`<div class="bubble ai md">${md(m.text, scope)}</div>`);
+        html.push(`<div class="bubble ai md">${md(m.text.replace(DEBATE_STEP, ""), scope)}</div>`);
       } else if (m.kind === "note") {
         html.push(`<div class="note">${esc(SERVER_NOTES[m.text] || m.text)}</div>`);
       }
@@ -2211,14 +2174,17 @@ class Sess {
       if (!data.same) {
         this.chatVersion = data.version;
         if (!data.transcript) {
-          const agent = past?.agent || state.sessions.find((s) => s.name === name)?.agent;
+          const live = sessionInfo(name);
+          const agent = past?.agent || live?.agent;
           const who = { claude: "Claude", codex: "Codex", gemini: "Gemini" }[agent];
           const other = windowsLocal ? t("Check Terminal for sign-in or approval prompts.") :
             this.desktop ? t("Try the Terminal view.") : t("Try the Reader view.");
-          const [head, body] = who ? [t("No messages yet"), t("Start chatting with {who} below; the conversation shows up here once {who} writes it.", { who })]
+          const asking = !past && live?.debate && isMain(live);
+          const [head, body] = asking ? [t("What should they debate?"), t("Type your question below. Main asks first if something is missing, then Claude, Codex and Antigravity start.")]
+            : who ? [t("No messages yet"), t("Start chatting with {who} below; the conversation shows up here once {who} writes it.", { who })]
             : agent === "shell" ? [t("Shell session"), t("A plain shell has no chat.")]
             : [t("No conversation here"), t("This session isn't running Claude, Codex or Gemini, or it hasn't written a transcript yet.")];
-          this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">${head}</div><div class="t-body2">${esc(body)} ${other}</div></div>`;
+          this.el.list.innerHTML = `<div class="empty"><div class="t-headline2">${head}</div><div class="t-body2">${esc(body)} ${asking ? "" : other}</div></div>`;
         } else this.renderChat(data.messages);
       }
       if (stick) chat.scrollTop = chat.scrollHeight;
@@ -4559,6 +4525,10 @@ function renderDesk() {
 }
 
 const foldedDebates = () => loadJSON("deskDebates", []);
+// debate.py carries replies between the sessions as user messages. The chat shows only their round; Terminal has the text.
+const DEBATE_PROMPT = /^(?:You are \w+, one of three AI models|You are Main, the neutral moderator|Round (\d+)(?: of (?:at most )?\d+)?\. The (?:other )?replies, word for word)/;
+const DEBATE_STEP = /[\s*_`]*NEXT:\W*(?:START|CONTINUE|FINISH)\W*$/; // Main's last line, for the script
+const debateRound = text => { const m = text?.trimStart().match(DEBATE_PROMPT); return m ? m[1] || 1 : 0; };
 const debateKey = s => (s.pc ? LX : "") + s.debate;
 const isMain = s => bare(s.name) === s.debate + "-main"; // the moderator
 const debateRank = s => isMain(s) ? -1 : ["claude", "codex", "gemini", "shell"].indexOf(s.agent);

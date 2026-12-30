@@ -160,7 +160,6 @@
   <div class="handle"></div>
   <div class="sheet-head"><div class="t-heading2" id="new-title">New session</div></div>
   <form class="sheet-body" id="form-new" autocomplete="off">
-    <div id="new-details">
     <div class="form-control">
       <label>Workspace</label>
       <div class="chips" role="group" aria-label="Workspace">
@@ -197,8 +196,7 @@
       <div class="text-field" id="new-name-field"><input id="new-name" placeholder="e.g. etl" spellcheck="false" autocapitalize="off" maxlength="40"></div>
       <div class="message" id="new-name-msg">Letters, numbers, - and _ only.</div>
     </div>
-    </div>
-    <div class="form-control" id="run-field">
+    <div class="form-control">
       <label>Run</label>
       <div class="chips" id="account-chips"></div>
       <div class="agent-opts" id="session-profiles" hidden>
@@ -207,13 +205,6 @@
       <div class="agent-opts" id="agent-opts" hidden></div>
       <div class="message" id="account-msg"></div>
     </div>
-    <div class="form-control" id="question-field" hidden>
-      <label for="new-question">Question</label>
-      <div class="text-field"><textarea id="new-question" rows="3" maxlength="4000" required disabled></textarea></div>
-    </div>
-    <button type="button" id="debate-summary" aria-expanded="false" aria-controls="new-details" hidden>
-      <span></span><strong>Change</strong>
-    </button>
   </form>
   <div class="action-area neutral">
     <button class="btn lg outlined assistive" data-close>Cancel</button>

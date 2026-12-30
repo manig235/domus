@@ -863,7 +863,7 @@ def api_profile_login(profile_id: str):
 
 
 def agent_command(account: str, exe: str, model: str = "", resume: str = "", effort: str = "", *,
-                  native=False, profile: str = "") -> str:
+                  native=False, profile: str = "", system: str = "") -> str:
     """The command a new session runs before dropping to a shell. exe: claude, cswap, codex or agy.
     account, model, effort and resume are validated by the caller."""
     agent = account if account in ("codex", "gemini") else "claude"
@@ -877,7 +877,8 @@ def agent_command(account: str, exe: str, model: str = "", resume: str = "", eff
             (f" -c {shlex.quote('model_reasoning_effort=' + effort)}" if effort and agent == "codex" else "")
     cmd = shlex.quote(exe) + " run" + (f" {shlex.quote(account)}" if account != "auto" else "")
     extra = (f" --model {shlex.quote(model)}" if model else "") + (f" --effort {shlex.quote(effort)}" if effort else "") + \
-        (f" --resume {shlex.quote(resume)}" if resume else "")
+        (f" --resume {shlex.quote(resume)}" if resume else "") + \
+        (f" --append-system-prompt {shlex.quote(system)}" if system else "")
     if native:
         return shlex.quote(exe) + extra
     return cmd + (f" --{extra}" if extra else "")  # cswap hands everything after -- to claude
@@ -904,7 +905,8 @@ class NewSession(BaseModel):
     auto_folder: bool = False
     dir: str = "~"
     account: str = "auto"  # "auto" | "<slot number>" | "codex" | "gemini" | "shell" | "debate"
-    question: str = Field("", max_length=4000)  # debate only
+    question: str = Field("", max_length=4000)  # debate only; without one the user types it to Main
+    system: str = Field("", max_length=8000)  # added to Claude's system prompt
     resume: str = ""       # id of a past conversation (see /api/history) to continue
     model: str = ""        # one of MODELS[agent]; "" = default
     effort: str = ""       # one of EFFORTS (not shell); "" = default
@@ -919,8 +921,6 @@ def start_debate(body: NewSession) -> dict:
     if WINDOWS or not DEBATE.is_file():
         raise HTTPException(400, "Debates need Domus on Linux, run from its source checkout.")
     question = body.question.strip()
-    if not question:
-        raise HTTPException(400, "Write a question to debate.")
     names = [body.name] + [f"{body.name}-{agent}" for agent in ("main", "claude", "codex", "gemini")]
     if not all(NAME_RE.fullmatch(n) for n in names):
         raise HTTPException(400, "Use letters, numbers, - or _ (max 33 for a debate).")
@@ -936,7 +936,7 @@ def start_debate(body: NewSession) -> dict:
         if not folder.is_dir():
             raise HTTPException(400, f"Folder not found: {body.dir}")
     # closes when the debate ends; stays open to show an error
-    command = shlex.join([sys.executable, str(DEBATE), "--name", body.name, "--", question]) + f" || {login_shell()}"
+    command = shlex.join([sys.executable, str(DEBATE), "--name", body.name, *(["--", question] if question else [])]) + f" || {login_shell()}"
     tmux("new-session", "-d", "-s", body.name, "-c", str(folder), "-x", "120", "-y", "40", command,
          ";", "set-option", "-t", f"={body.name}:", "@agent", "shell",
          ";", "set-option", "-t", f"={body.name}:", "@debate", body.name)
@@ -1001,7 +1001,7 @@ def api_create(body: NewSession):
             exe = agent_executable(agent)
         # When the agent exits, drop to a login shell instead of closing the session.
         launch = agent_command(body.account, exe, model, past["id"] if past else "", effort,
-                               native=direct, profile=profile_id)
+                               native=direct, profile=profile_id, system=body.system)
         command = f"{launch}; {login_shell()}"
     target = f"={body.name}:"
     options = [";", "set-option", "-t", target, "@agent", agent]
