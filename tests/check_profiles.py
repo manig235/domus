@@ -67,6 +67,36 @@ class Profiles(unittest.TestCase):
                 start(auto_folder=True)
             self.tmux.assert_not_called()
 
+    def test_fable_keeps_its_own_login(self):
+        token = self.root / "fable token"
+        body = {"name": "f", "dir": str(self.root), "model": "fable"}
+        with patch.object(server, "FABLE_TOKEN", token):
+            with self.assertRaises(server.HTTPException):
+                server.api_create(server.NewSession(**body))
+            self.tmux.assert_not_called()
+            token.write_text("sk-test\n")
+            server.api_create(server.NewSession(**body))
+            args = self.tmux.call_args.args
+            self.assertTrue(args[10].startswith(f"CLAUDE_CODE_OAUTH_TOKEN=\"$(cat '{token}')\" /bin/claude --model fable; "), args[10])
+            self.assertEqual(args[-2:], ("@pinned", "1"))
+            shown = subprocess.run(["sh", "-c", args[10].split("/bin/claude")[0] + "printenv CLAUDE_CODE_OAUTH_TOKEN"],
+                                   capture_output=True, text=True)
+            self.assertEqual(shown.stdout, "sk-test\n")
+            server.api_create(server.NewSession(**{**body, "model": "opus"}))
+            self.assertNotIn("OAUTH", self.tmux.call_args.args[10])
+            self.assertNotIn("@pinned", self.tmux.call_args.args)
+
+    def test_running_session_switches_to_fable_only_when_pinned(self):
+        with patch.object(server, "list_sessions", return_value=[{"name": "s", "agent": "claude"}]), \
+                patch.object(server, "claude_model") as switch, patch.object(server, "run") as run:
+            run.return_value.stdout = ""
+            with self.assertRaises(server.HTTPException):
+                server.api_set_model("s", server.SetModel(model="fable"))
+            switch.assert_not_called()
+            run.return_value.stdout = "1\n"
+            server.api_set_model("s", server.SetModel(model="fable"))
+            switch.assert_called_once_with("s", "fable")
+
     def test_crud_retains_credentials_and_resolves_metadata(self):
         self.assertEqual(server.api_profiles(), {"profiles": [self.codex, self.gemini], "claude": self.claude, "debate": True})
         self.assertEqual(self.codex["label"], "Codex work")

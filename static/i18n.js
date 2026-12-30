@@ -272,6 +272,7 @@ const KO = {
   "What should they debate?": "무엇을 토론할까요?",
   "Type your question below. Main asks first if something is missing, then Claude, Codex and Antigravity start.": "아래에 질문을 입력하세요. 빠진 정보가 있으면 메인이 먼저 물어보고, 그다음 Claude, Codex, Antigravity가 토론을 시작해요.",
   "Shell only": "셸만",
+  "Fable uses its own login, so account switching doesn’t affect it.": "Fable은 전용 로그인을 써서 계정이 자동으로 바뀌지 않아요.",
   "Auto uses cswap’s account selection for this folder.": "자동을 고르면 cswap이 이 폴더에 맞는 계정을 선택해요.",
   "A plain login shell on the Linux server.": "Linux 서버에서 셸만 열어요.",
   "New session on Linux server": "Linux 서버에 새 세션",
@@ -644,6 +645,10 @@ const KO = {
   "Change models inside the terminal on Windows.": "Windows에서는 터미널 안에서 모델을 바꿔 주세요.",
   "No such session.": "세션을 찾을 수 없어요.",
   "Only Claude and Codex sessions can switch models here.": "여기서는 Claude와 Codex 세션만 모델을 바꿀 수 있어요.",
+  "Fable needs its own login, so account switching can't move it. Run claude setup-token and save the token in ~/.secrets/claude-fable-token.":
+    "Fable은 계정 전환의 영향을 받지 않도록 전용 로그인이 필요해요. claude setup-token을 실행하고 토큰을 ~/.secrets/claude-fable-token에 저장해 주세요.",
+  "This session's account can be switched. Start a new session with Fable instead.":
+    "이 세션은 계정이 바뀔 수 있어요. Fable은 새 세션으로 시작해 주세요.",
   "Pick a Codex model.": "Codex 모델을 골라 주세요.",
   "Use Terminal on Windows.": "Windows에서는 터미널을 사용해 주세요.",
   "No such subagent.": "서브에이전트를 찾을 수 없어요.",

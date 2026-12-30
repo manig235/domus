@@ -112,6 +112,10 @@ Auto follows cswap's directory mapping. Account data can take a minute to refres
 If no accounts are returned, Auto launches the native Claude CLI with its current login.
 Continuing a past Claude chat uses Auto.
 
+With cswap accounts, Fable sessions use a separate login so that account switching never moves them.
+Run `claude setup-token` with the account that has Fable and save the token in
+`~/.secrets/claude-fable-token` (`chmod 600`).
+
 ### Optional SSH
 
 Install the wheel and tmux on the remote Linux machine too. On your computer, run

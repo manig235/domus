@@ -74,7 +74,7 @@ const pcApi = (pc, path) => (pc ? "/api/linux" + path.slice(4) : path);
 let linuxServer = "";
 const conversationScope = (x) => new URLSearchParams({ profile: x.profile || "", host: x.host || "" });
 // "" = the CLI's default (no flag). Keep in step with MODELS in server.py.
-const MODELS = { claude: ["opus", "sonnet", "haiku"], codex: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"], gemini: ["gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen"] };
+const MODELS = { claude: ["opus", "fable", "sonnet", "haiku"], codex: ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"], gemini: ["gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen"] };
 // "" = no flag. Claude and agy: --effort X; Codex: -c model_reasoning_effort=X. Keep in step with EFFORTS in server.py.
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const OPT_NAMES = { model: t("model"), effort: t("effort") };
@@ -1017,9 +1017,9 @@ function renderProfiles() {
   const claude = agent === "claude";
   const src = form.pc ? state.linux || {} : state;
   const accounts = claude ? src.accounts || [] : (src.profiles || []).filter((p) => p.agent === agent);
-  const cswap = claude && accounts.length > 0;
-  $("#session-profiles").hidden = !(cswap || PROFILE_AGENTS.includes(agent));
-  $("#account-msg").textContent = cswap ? t("Auto uses cswap’s account selection for this folder.")
+  const cswap = claude && accounts.length > 0, pinned = cswap && form.model === "fable";
+  $("#session-profiles").hidden = pinned || !(cswap || PROFILE_AGENTS.includes(agent));
+  $("#account-msg").textContent = pinned ? t("Fable uses its own login, so account switching doesn’t affect it.") : cswap ? t("Auto uses cswap’s account selection for this folder.")
     : form.pc && agent === "shell" ? t("A plain login shell on the Linux server.") : AGENT_HINT[agent];
   if ($("#session-profiles").hidden) return;
   const options = claude ? [["auto", t("Auto")], ...accounts.map(a => [

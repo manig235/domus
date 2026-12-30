@@ -71,6 +71,7 @@ def local_cli(name: str) -> str | None:
 
 TMUX = local_cli("tmux") or "/usr/bin/tmux"
 CSWAP = local_cli("cswap") or str(HOME / ".local/bin/cswap")
+FABLE_TOKEN = HOME / ".secrets/claude-fable-token"  # from `claude setup-token`; keeps Fable sessions off cswap's shared login
 TAILSCALE = shutil.which("tailscale") or "/usr/bin/tailscale"
 LOOPBACK = {"127.0.0.1", "::1"}
 LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.I)
@@ -797,7 +798,7 @@ def api_mkdir(body: MkDir):
 
 # Models the New session form offers ("" = the CLI's default, no flag). Keep in step with MODELS in static/app.js.
 MODELS = {
-    "claude": ("opus", "sonnet", "haiku"),
+    "claude": ("opus", "fable", "sonnet", "haiku"),
     "codex": ("gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"),
     # agy base models (`agy models` lists them with an effort suffix); effort goes in --effort instead.
     "gemini": ("gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen"),
@@ -813,6 +814,17 @@ def check_model(agent: str, model: str) -> str:
     if model and model not in MODELS.get(agent, ()):
         raise HTTPException(400, f"Unknown {agent} model: {model}")
     return model
+
+
+def fable_token() -> str:
+    """The shell assignment that logs a Fable session in with its own token (read by the shell, so it stays out of ps)."""
+    try:
+        if FABLE_TOKEN.read_text().strip():
+            return f'CLAUDE_CODE_OAUTH_TOKEN="$(cat {shlex.quote(str(FABLE_TOKEN))})" '
+    except OSError:
+        pass
+    raise HTTPException(400, "Fable needs its own login, so account switching can't move it. "
+                             "Run claude setup-token and save the token in ~/.secrets/claude-fable-token.")
 
 
 def check_effort(agent: str, effort: str) -> str:
@@ -993,7 +1005,9 @@ def api_create(body: NewSession):
     if body.account == "shell":
         command = login_shell()
     else:
-        direct = agent == "claude" and body.account == "auto" and not cswap_accounts()
+        pinned = model == "fable" and bool(cswap_accounts())
+        login = fable_token() if pinned else ""
+        direct = pinned or agent == "claude" and body.account == "auto" and not cswap_accounts()
         if agent == "claude" and not direct:
             exe = CSWAP
             if body.account != "auto" and body.account not in {str(a["number"]) for a in cswap_accounts()}:
@@ -1003,7 +1017,7 @@ def api_create(body: NewSession):
         # When the agent exits, drop to a login shell instead of closing the session.
         launch = agent_command(body.account, exe, model, past["id"] if past else "", effort,
                                native=direct, profile=profile_id, system=body.system)
-        command = f"{launch}; {login_shell()}"
+        command = f"{login}{launch}; {login_shell()}"
     target = f"={body.name}:"
     options = [";", "set-option", "-t", target, "@agent", agent]
     if profile_id:
@@ -1012,6 +1026,8 @@ def api_create(body: NewSession):
         options += [";", "set-option", "-t", target, "@model", model]
     if effort:
         options += [";", "set-option", "-t", target, "@effort", effort]
+    if model == "fable" and login:
+        options += [";", "set-option", "-t", target, "@pinned", "1"]
     if auto_folder:
         folder = fresh_workspace(body.name)
     tmux("new-session", "-d", "-s", body.name, "-c", str(folder), "-x", "120", "-y", "40", command, *options)
@@ -1183,6 +1199,9 @@ def api_set_model(name: str, body: SetModel):
         raise HTTPException(400, f"Unknown effort: {body.effort}")
     if s["agent"] == "codex" and body.model == "":
         raise HTTPException(400, "Pick a Codex model.")
+    if body.model == "fable" and cswap_accounts() \
+            and run(TMUX, "show-options", "-v", "-t", f"={name}:", "@pinned").stdout.strip() != "1":
+        raise HTTPException(409, "This session's account can be switched. Start a new session with Fable instead.")
     with _pick_lock:
         try:
             if s["agent"] == "codex":  # one picker for both; what isn't given stays as recorded (or as it is)
