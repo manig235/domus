@@ -107,6 +107,9 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 - **Coach settings files:** never edit `~/.config/domus/coaches/<id>.json` by hand, for example when moving the report folder. The name is the SHA-256 of the content, so an edited file is rejected with a 500 and feedback stops. Change the folder in the Language Coach dialog.
 - **Dead sockets:** `send()` drops input silently when the WebSocket isn't open, which is common on the phone after sleep. Keep the user's text instead of clearing the box.
 - **Old page on the phone (2026-12-30):** the APK keeps its page open for days, so web changes never reached it and the user had no Debate option. `/api/sessions` now reports `web` (newest static file time), and the phone reloads from an idle home screen when it changes (`reloadIfStale`). Desktop pages still need a manual reload.
+- **Android Back (2026-12-31):** the APK asks the page first (`domusBack` in `app.js`), which closes the top dialog, sheet, sub-view or session and returns whether it did. Why: `WebView.canGoBack()` knows nothing of sheets, so Back on the home screen closed the app with New session open. Anything new that covers the screen belongs in `domusBack`.
+- **Selection leaving the chat (2026-12-31):** a selection handle dragged over the top bar or the composer made Blink select everything up to that end of the transcript. A `selectionchange` handler pulls that end back to the visible edge and scrolls a little. CSS can't do it (`user-select: contain` doesn't exist in Chrome). Checked with a mouse drag in Playwright only; Android's handles can't be driven there.
+- **APK signing password:** `android/build.sh` prompts for it and hangs without a terminal. It is not stored on this machine, so an agent can't build the APK unless `DOMUS_KEYSTORE_PASSWORD` is set; the user runs the build.
 - **Taildrop:** it needs sudo, because no operator is set.
 
 ## Project folders and Transcript

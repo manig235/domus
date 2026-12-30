@@ -263,8 +263,12 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        // the page closes its own sheet, dialog or session first (domusBack in app.js)
+        web.evaluateJavascript("window.domusBack ? domusBack() : false", used -> {
+            if ("true".equals(used)) return;
+            if (web.canGoBack()) web.goBack();
+            else super.onBackPressed();
+        });
     }
 
     /* Share sheet -> POST multipart to /share (same as PWA share_target), then load the redirect. */

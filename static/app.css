@@ -144,6 +144,11 @@ body {
   overscroll-behavior: none;
 }
 button, input, textarea { font: inherit; color: inherit; }
+/* phone: a long press on a label or a button must not start a text selection */
+@media (pointer: coarse) {
+  body { user-select: none; -webkit-user-select: none; }
+  dialog, input, textarea { user-select: text; -webkit-user-select: text; }
+}
 button { cursor: pointer; }
 svg.icon { width: 24px; height: 24px; flex: none; display: block; }
 

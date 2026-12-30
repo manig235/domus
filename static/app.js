@@ -2146,8 +2146,7 @@ class Sess {
   async loadChat(force) {
     const name = this.name, past = this.past, chat = this.el.chat;
     if (!(name || past) || this.mode !== "chat" || this.chatBusy) return;
-    const sel = getSelection();
-    if (!force && sel && !sel.isCollapsed && chat.contains(sel.anchorNode)) return;
+    if (!force && selectingIn(chat)) return;
     // unchanged transcripts are cheap, but there's no need to ask every second while idle
     if (!force && ++this.chatTick % 2 && !this.subInfo?.running && !(state.sessions.find((s) => s.name === name)?.status?.state === "running")) return;
     const coach = chatCoach(past, name);
@@ -2164,6 +2163,7 @@ class Sess {
       }
       const data = await api(`${url}?${query}`);
       if (name !== this.name || past !== this.past || this.mode !== "chat" || coach !== chatCoach(past, name)) return;
+      if (!force && selectingIn(chat)) return; // a selection begun while this request was on its way
       const stick = force || atBottom(chat);
       this.renderFoot(data.status, data.choices);
       if (past?.sub) this.subInfo = data.sub || this.subInfo;
@@ -2570,6 +2570,25 @@ function toolRow(t) {
 // the only chat notes the server words itself; every other note is the agent's or the user's text
 const SERVER_NOTES = { "Context compacted": t("Context compacted"), "Background task finished": t("Background task finished") };
 
+// don't wipe a selection the user is making
+const selectingIn = (el) => { const sel = getSelection(); return !!sel && !sel.isCollapsed && el.contains(sel.anchorNode); };
+/* A selection begun in a transcript stays in it. A selection handle dragged over the top bar or the composer
+   otherwise selects everything up to that end of the transcript, and the phone can't scroll from there either. */
+let selScrolled = 0;
+document.addEventListener("selectionchange", () => {
+  const sel = getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) return;
+  const boxOf = (n) => (n?.nodeType === 1 ? n : n?.parentElement)?.closest(".chat, #reader");
+  const a = boxOf(sel.anchorNode), f = boxOf(sel.focusNode), box = a || f;
+  if (!box || a === f) return;
+  const up = box.compareDocumentPosition(a ? sel.focusNode : sel.anchorNode) & Node.DOCUMENT_POSITION_PRECEDING;
+  if (Date.now() - selScrolled > 60) { selScrolled = Date.now(); box.scrollBy(0, up ? -48 : 48); } // stands in for auto-scroll
+  const r = box.getBoundingClientRect();
+  const edge = document.caretRangeFromPoint(up ? r.left + 12 : r.right - 12, up ? r.top + 2 : r.bottom - 2);
+  if (!edge || !box.contains(edge.startContainer)) return;
+  if (a) sel.setBaseAndExtent(sel.anchorNode, sel.anchorOffset, edge.startContainer, edge.startOffset);
+  else sel.setBaseAndExtent(edge.startContainer, edge.startOffset, sel.focusNode, sel.focusOffset);
+});
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;
 
 /* ------------------------------------------------------------ terminal (phone) */
@@ -2884,13 +2903,11 @@ function renderReader(stick) {
 async function loadReader(force) {
   const name = state.current;
   if (!name || !state.reader || readerBusy) return;
-  // don't wipe a selection the user is making
-  const sel = getSelection();
-  if (!force && sel && !sel.isCollapsed && reader.contains(sel.anchorNode)) return;
+  if (!force && selectingIn(reader)) return;
   readerBusy = true;
   try {
     const data = await api(`/api/sessions/${encodeURIComponent(name)}/text?since=${force ? "" : readerHash}`);
-    if (name !== state.current || data.same) return;
+    if (name !== state.current || data.same || (!force && selectingIn(reader))) return;
     readerHash = data.hash;
     readerCapture = data;
     renderReader(force || readerAtBottom());
@@ -3341,9 +3358,21 @@ function openSession(name, mode) {
 
 function goHome() {
   if (state.fromHome && history.length > 1) { state.fromHome = false; history.back(); }
-  else location.hash = "#/";
+  else location.replace("#/"); // not a new entry, or the next Back returns to this session
 }
 $("#btn-back").addEventListener("click", goHome);
+// Android's Back button (MainActivity.onBackPressed): closes what is on top, and says whether it did.
+// Without it Back on the home screen closed the app while New session or a dialog was open.
+window.domusBack = () => {
+  const dialog = [...document.querySelectorAll("dialog[open]")].pop();
+  if (dialog) dialog.close();
+  else if (openSheetEl) closeSheet();
+  else if (!$("#sub-view").hidden) closeSubView();
+  else if (M.historyView) M.exitScroll();
+  else if (!desk.on && state.current) goHome(); // a session opened from an alert has no page to go back to
+  else return false;
+  return true;
+};
 
 async function showTerm(name) {
   closeSheet(true);
