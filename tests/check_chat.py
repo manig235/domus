@@ -669,8 +669,12 @@ with tempfile.TemporaryDirectory() as d:
     root.mkdir()
     cid = "c19923e3-f8b5-4c65-9cf1-ee95a766ac72"
     (root / f"{cid}.db").touch()
-    (root / "rollout-x.jsonl").touch()
-    with open(Path(d) / "presence" / f"{cid}.lock", "w"), open(root / "rollout-x.jsonl"):
+    (root / "rollout-x.jsonl").write_text('{"payload": {"thread_source": "user", "source": "cli"}}\n')
+    os.utime(root / "rollout-x.jsonl", (1, 1))
+    # codex holds its subagents' rollouts open too; a newer one must not replace the main chat
+    (root / "rollout-sub.jsonl").write_text(
+        '{"payload": {"thread_source": "subagent", "source": {"subagent": {"thread_spawn": {}}}}}\n')
+    with open(Path(d) / "presence" / f"{cid}.lock", "w"), open(root / "rollout-x.jsonl"), open(root / "rollout-sub.jsonl"):
         assert server.open_transcript(os.getpid(), "gemini", root) == root / f"{cid}.db"
         assert server.open_transcript(os.getpid(), "codex", root) == root / "rollout-x.jsonl"
     assert server.open_transcript(os.getpid(), "gemini", root) is None

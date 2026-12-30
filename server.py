@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime
+import functools
 import hashlib
 import ipaddress
 import json
@@ -1332,9 +1333,17 @@ def remember_transcript(name: str, path: str) -> None:
         pass
 
 
+@functools.lru_cache(maxsize=500)  # a rollout's first line never changes; a failed read raises, so it isn't cached
+def codex_own_thread(f: Path) -> bool:
+    """False for the rollout of a subagent or guardian review."""
+    with open(f, "rb") as fh:
+        meta = json.loads(fh.readline()).get("payload") or {}
+    return meta.get("thread_source", "user") == "user" and not isinstance(meta.get("source"), dict)
+
+
 def open_transcript(pid: int, agent: str, root: Path) -> Path | None:
-    """The conversation file the CLI under this tmux pane has open: codex keeps its rollout open,
-    agy its presence/<conversation id>.lock."""
+    """The conversation file the CLI under this tmux pane has open: codex keeps its rollout open (and those of
+    its subagents, which are skipped), agy its presence/<conversation id>.lock."""
     found, todo, seen = [], [pid] if pid else [], set()
     while todo and len(seen) < 200:
         p = todo.pop()
@@ -1357,8 +1366,9 @@ def open_transcript(pid: int, agent: str, root: Path) -> Path | None:
             elif not (agent == "codex" and f.name.startswith("rollout-") and f.suffix == ".jsonl" and under(f, root)):
                 continue
             try:
-                found.append((f.stat().st_mtime, f))
-            except OSError:
+                if agent != "codex" or codex_own_thread(f):
+                    found.append((f.stat().st_mtime, f))
+            except (OSError, ValueError, AttributeError):
                 pass
     return max(found)[1] if found else None
 
