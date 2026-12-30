@@ -1017,9 +1017,9 @@ function renderProfiles() {
   const claude = agent === "claude";
   const src = form.pc ? state.linux || {} : state;
   const accounts = claude ? src.accounts || [] : (src.profiles || []).filter((p) => p.agent === agent);
-  const cswap = claude && accounts.length > 0, pinned = cswap && form.model === "fable";
-  $("#session-profiles").hidden = pinned || !(cswap || PROFILE_AGENTS.includes(agent));
-  $("#account-msg").textContent = pinned ? t("Fable uses its own login, so account switching doesn’t affect it.") : cswap ? t("Auto uses cswap’s account selection for this folder.")
+  const cswap = claude && accounts.length > 0;
+  $("#session-profiles").hidden = !(cswap || PROFILE_AGENTS.includes(agent));
+  $("#account-msg").textContent = cswap && form.model === "fable" ? t("Auto runs Fable on the account that has it.") : cswap ? t("Auto uses cswap’s account selection for this folder.")
     : form.pc && agent === "shell" ? t("A plain login shell on the Linux server.") : AGENT_HINT[agent];
   if ($("#session-profiles").hidden) return;
   const options = claude ? [["auto", t("Auto")], ...accounts.map(a => [

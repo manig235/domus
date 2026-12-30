@@ -71,9 +71,10 @@ class Profiles(unittest.TestCase):
         token = self.root / "fable token"
         body = {"name": "f", "dir": str(self.root), "model": "fable"}
         with patch.object(server, "FABLE_TOKEN", token):
-            with self.assertRaises(server.HTTPException):
-                server.api_create(server.NewSession(**body))
-            self.tmux.assert_not_called()
+            self.claude[:] = [{"number": 2, "active": True}, {"number": 1, "fable": True}]
+            server.api_create(server.NewSession(**body))  # no token: the account that has Fable, never the other one
+            self.assertIn(" run 1 -- --model fable; ", self.tmux.call_args.args[10])
+            self.assertNotIn("@pinned", self.tmux.call_args.args)
             token.write_text("sk-test\n")
             server.api_create(server.NewSession(**body))
             args = self.tmux.call_args.args
@@ -82,13 +83,15 @@ class Profiles(unittest.TestCase):
             shown = subprocess.run(["sh", "-c", args[10].split("/bin/claude")[0] + "printenv CLAUDE_CODE_OAUTH_TOKEN"],
                                    capture_output=True, text=True)
             self.assertEqual(shown.stdout, "sk-test\n")
+            server.api_create(server.NewSession(**{**body, "account": "2"}))  # an account the user picked wins
+            self.assertIn(" run 2 -- --model fable; ", self.tmux.call_args.args[10])
             server.api_create(server.NewSession(**{**body, "model": "opus"}))
             self.assertNotIn("OAUTH", self.tmux.call_args.args[10])
             self.assertNotIn("@pinned", self.tmux.call_args.args)
 
     def test_running_session_switches_to_fable_only_when_pinned(self):
         with patch.object(server, "list_sessions", return_value=[{"name": "s", "agent": "claude"}]), \
-                patch.object(server, "claude_model") as switch, patch.object(server, "run") as run:
+                patch.object(server, "fable_token", return_value="T=1 "), patch.object(server, "claude_model") as switch, patch.object(server, "run") as run:
             run.return_value.stdout = ""
             with self.assertRaises(server.HTTPException):
                 server.api_set_model("s", server.SetModel(model="fable"))

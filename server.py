@@ -319,6 +319,7 @@ def cswap_accounts() -> list[dict]:
                 "label": a.get("alias") or a.get("email", "").split("@")[0],
                 "plan": (a.get("plan") or {}).get("label"),
                 "active": bool(a.get("active")),
+                "fable": any(w.get("name") == "Fable" for w in (usage or a.get("lastGoodUsage") or {}).get("scoped") or []),
                 "fiveHour": (usage.get("fiveHour") or {}).get("pct"),
                 "sevenDay": (usage.get("sevenDay") or {}).get("pct"),
                 "fiveReset": (usage.get("fiveHour") or {}).get("resetsAt"),
@@ -817,14 +818,14 @@ def check_model(agent: str, model: str) -> str:
 
 
 def fable_token() -> str:
-    """The shell assignment that logs a Fable session in with its own token (read by the shell, so it stays out of ps)."""
+    """The shell assignment that logs a Fable session in with its own token (read by the shell, so it stays out of ps),
+    or "" when no token is saved."""
     try:
         if FABLE_TOKEN.read_text().strip():
             return f'CLAUDE_CODE_OAUTH_TOKEN="$(cat {shlex.quote(str(FABLE_TOKEN))})" '
     except OSError:
         pass
-    raise HTTPException(400, "Fable needs its own login, so account switching can't move it. "
-                             "Run claude setup-token and save the token in ~/.secrets/claude-fable-token.")
+    return ""
 
 
 def check_effort(agent: str, effort: str) -> str:
@@ -1002,12 +1003,15 @@ def api_create(body: NewSession):
                               profile_home(profile_id) if profile_id else None)
         remember_transcript(body.name, past["file"] if past else "")
         return result
+    login = ""  # set for a Fable session with its own token
     if body.account == "shell":
         command = login_shell()
     else:
-        pinned = model == "fable" and bool(cswap_accounts())
-        login = fable_token() if pinned else ""
-        direct = pinned or agent == "claude" and body.account == "auto" and not cswap_accounts()
+        if model == "fable" and body.account == "auto" and cswap_accounts():
+            login = fable_token()
+            if not login:  # shortcut: if that account is the active one, an automatic switch still moves the session; the token fixes it
+                body.account = next((str(a["number"]) for a in cswap_accounts() if a.get("fable")), "auto")
+        direct = bool(login) or agent == "claude" and body.account == "auto" and not cswap_accounts()
         if agent == "claude" and not direct:
             exe = CSWAP
             if body.account != "auto" and body.account not in {str(a["number"]) for a in cswap_accounts()}:
@@ -1026,7 +1030,7 @@ def api_create(body: NewSession):
         options += [";", "set-option", "-t", target, "@model", model]
     if effort:
         options += [";", "set-option", "-t", target, "@effort", effort]
-    if model == "fable" and login:
+    if login:
         options += [";", "set-option", "-t", target, "@pinned", "1"]
     if auto_folder:
         folder = fresh_workspace(body.name)
@@ -1199,7 +1203,7 @@ def api_set_model(name: str, body: SetModel):
         raise HTTPException(400, f"Unknown effort: {body.effort}")
     if s["agent"] == "codex" and body.model == "":
         raise HTTPException(400, "Pick a Codex model.")
-    if body.model == "fable" and cswap_accounts() \
+    if body.model == "fable" and cswap_accounts() and fable_token() \
             and run(TMUX, "show-options", "-v", "-t", f"={name}:", "@pinned").stdout.strip() != "1":
         raise HTTPException(409, "This session's account can be switched. Start a new session with Fable instead.")
     with _pick_lock:
