@@ -1341,9 +1341,8 @@ def codex_own_thread(f: Path) -> bool:
     return meta.get("thread_source", "user") == "user" and not isinstance(meta.get("source"), dict)
 
 
-def open_transcript(pid: int, agent: str, root: Path) -> Path | None:
-    """The conversation file the CLI under this tmux pane has open: codex keeps its rollout open (and those of
-    its subagents, which are skipped), agy its presence/<conversation id>.lock."""
+def open_files(pid: int) -> list[Path]:
+    """Files held open by this process and its children (Linux only)."""
     found, todo, seen = [], [pid] if pid else [], set()
     while todo and len(seen) < 200:
         p = todo.pop()
@@ -1357,20 +1356,42 @@ def open_transcript(pid: int, agent: str, root: Path) -> Path | None:
         except (OSError, ValueError):
             continue
         for fd in fds:
-            try:
-                f = Path(os.readlink(fd))
-            except OSError:
-                continue
-            if agent == "gemini" and f.suffix == ".lock" and f.parent == root.parent / "presence" and ID_RE.match(f.stem):
-                f = root / f"{f.stem}.db"
-            elif not (agent == "codex" and f.name.startswith("rollout-") and f.suffix == ".jsonl" and under(f, root)):
-                continue
-            try:
-                if agent != "codex" or codex_own_thread(f):
-                    found.append((f.stat().st_mtime, f))
-            except (OSError, ValueError, AttributeError):
-                pass
+            with contextlib.suppress(OSError):
+                found.append(Path(os.readlink(fd)))
+    return found
+
+
+def open_transcript(pid: int, agent: str, root: Path) -> Path | None:
+    """The conversation file the CLI under this tmux pane has open: codex keeps its rollout open (and those of
+    its subagents, which are skipped), agy its presence/<conversation id>.lock."""
+    found = []
+    for f in open_files(pid):
+        if agent == "gemini" and f.suffix == ".lock" and f.parent == root.parent / "presence" and ID_RE.match(f.stem):
+            f = root / f"{f.stem}.db"
+        elif not (agent == "codex" and f.name.startswith("rollout-") and f.suffix == ".jsonl" and under(f, root)):
+            continue
+        try:
+            if agent != "codex" or codex_own_thread(f):
+                found.append((f.stat().st_mtime, f))
+        except (OSError, ValueError, AttributeError):
+            pass
     return max(found)[1] if found else None
+
+
+def lock_owners(d: Path) -> dict[str, int]:
+    """<conversation id>.lock files in d that a running process has locked: id -> pid (Linux only)."""
+    try:
+        held = {x[5]: int(x[4]) for x in map(str.split, Path("/proc/locks").read_text().splitlines()) if x[1] != "->"}
+    except OSError:
+        return {}
+    out = {}
+    for f in d.glob("*.lock"):
+        with contextlib.suppress(OSError):
+            st = f.stat()
+            pid = held.get(f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}")
+            if pid:
+                out[f.stem] = pid
+    return out
 
 
 def transcript_for(pane: dict) -> Path | None:
@@ -1392,6 +1413,11 @@ def transcript_for(pane: dict) -> Path | None:
         held = open_transcript(pane.get("pid", 0), agent, root)
         if held:
             return held
+        if agent == "codex":  # a codex with its own engine locks its thread before the first message creates the rollout
+            locks = codex_root.parent / "thread-writer-locks"
+            ids = [f.stem for f in open_files(pane.get("pid", 0)) if f.parent == locks and ID_RE.match(f.stem)]
+            if ids:
+                return next((f for i in ids for f in codex_root.glob(f"*/*/*/rollout-*-{i}.jsonl")), None)
     # shortcut: a codex session started with resume keeps that rollout even after /new in it; upgrade if that bites
     if known and under(Path(known), root):
         # SessionStart (new session, /clear) names the file before Claude writes it: show an empty chat, not the old one
@@ -1578,7 +1604,9 @@ def _touched_since(f: Path | None, since: float) -> bool:
 def codex_rollout(cwd: str, since: float = 0, root: Path | None = None) -> Path | None:
     """Newest Codex CLI rollout started in cwd (last 8 day folders only, for speed).
 
-    Fallback when open_transcript finds nothing: it can't tell two sessions in one folder apart.
+    Fallback when open_transcript finds nothing, which is normal for a codex attached to the shared app-server daemon:
+    the daemon holds its rollout. Threads locked by another terminal's codex are skipped.
+    shortcut: can't tell two attached sessions in one folder apart; upgrade if codex exposes a TUI's thread id
     """
     root = root or CODEX_SESSIONS
     key = (root, cwd)
@@ -1594,7 +1622,11 @@ def codex_rollout(cwd: str, since: float = 0, root: Path | None = None) -> Path 
             except OSError:
                 pass
     found = None
+    daemon = _load_json(root.parent / "app-server-daemon" / "daemon.pid").get("pid")
+    taken = {i for i, pid in lock_owners(root.parent / "thread-writer-locks").items() if pid != daemon}
     for _, f in sorted(files, reverse=True):
+        if f.stem[-36:] in taken:
+            continue
         try:
             with open(f, "rb") as fh:
                 meta = json.loads(fh.readline()).get("payload") or {}
@@ -1732,7 +1764,8 @@ def agy_mtime(db: Path) -> float:
 def agy_conversation(cwd: str, since: float = 0, d: Path | None = None) -> Path | None:
     """agy's own record of the newest conversation in cwd.
 
-    Fallback when open_transcript finds nothing (agy not running yet): it can't tell two sessions in one folder apart.
+    Fallback when open_transcript finds nothing (agy not running yet, or no message sent): a conversation
+    another agy has locked is not this one's.
     """
     d = d or AGY_DIR
     last = _load_json(d / "cache" / "last_conversations.json")
@@ -1740,6 +1773,8 @@ def agy_conversation(cwd: str, since: float = 0, d: Path | None = None) -> Path 
     if cid is None and WIN_PATH.match(cwd):  # shortcut: agy's key spelling on Windows is unverified; match any case
         cid = next((v for k, v in last.items() if k.lower() == cwd.lower()), None)
     db = d / "conversations" / f"{cid}.db" if isinstance(cid, str) and ID_RE.match(cid) else None
+    if cid in lock_owners(d / "presence"):
+        return None
     # a conversation untouched since this tmux session started is an earlier one
     return db if db and db.is_file() and agy_mtime(db) >= since else None
 

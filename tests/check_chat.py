@@ -679,4 +679,42 @@ with tempfile.TemporaryDirectory() as d:
         assert server.open_transcript(os.getpid(), "codex", root) == root / "rollout-x.jsonl"
     assert server.open_transcript(os.getpid(), "gemini", root) is None
     assert server.open_transcript(0, "codex", root) is None
+
+# ---- no message sent yet: an empty chat, not the one of another session in the same folder
+if sys.platform == "linux":
+    import fcntl
+    with tempfile.TemporaryDirectory() as d:
+        root, locks, day = Path(d) / "sessions", Path(d) / "thread-writer-locks", datetime.date.today().strftime("%Y/%m/%d")
+        (root / day).mkdir(parents=True)
+        locks.mkdir()
+        ids = [f"01a2c4fc-b842-7a00-a0d4-63828011be3{n}" for n in range(3)]
+        mine, other, blank = ids
+        rollouts = [root / day / f"rollout-2026-12-30T00-00-0{n}-{i}.jsonl" for n, i in enumerate(ids[:2])]
+        for n, f in enumerate(rollouts):
+            f.write_text('{"payload": {"cwd": "/w", "originator": "codex-tui", "source": "cli"}}\n')
+            os.utime(f, (time.time() + n, time.time() + n))  # the other session's is the newest
+        with patch.object(server, "CODEX_SESSIONS", root), patch.object(server, "_transcripts", {}):
+            pane = {"name": "s", "agent": "codex", "path": "/w", "created": 0, "pid": 0}
+            assert server.transcript_for(pane) == rollouts[1]
+            with open(locks / f"{other}.lock", "w") as fh:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+                server._codex_paths.clear()
+                assert server.transcript_for(pane) == rollouts[0]  # the other terminal's codex has it locked
+                (Path(d) / "app-server-daemon").mkdir()
+                (Path(d) / "app-server-daemon" / "daemon.pid").write_text(json.dumps({"pid": os.getpid()}))
+                server._codex_paths.clear()
+                assert server.transcript_for(pane) == rollouts[1]  # locked by the daemon: may be this terminal's
+            server._codex_paths.clear()
+            for thread, want in ((blank, None), (mine, rollouts[0])):
+                with open(locks / f"{thread}.lock", "w"):
+                    assert server.transcript_for({**pane, "pid": os.getpid()}) == want
+    with tempfile.TemporaryDirectory() as d:
+        for sub in ("cache", "conversations", "presence"):
+            (Path(d) / sub).mkdir()
+        (Path(d) / "cache" / "last_conversations.json").write_text(json.dumps({"/w": cid}))
+        (Path(d) / "conversations" / f"{cid}.db").write_text("x")
+        assert server.agy_conversation("/w", d=Path(d))
+        with open(Path(d) / "presence" / f"{cid}.lock", "w") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            assert server.agy_conversation("/w", d=Path(d)) is None
 print("open transcript ok")
