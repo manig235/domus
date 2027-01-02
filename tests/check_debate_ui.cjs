@@ -144,7 +144,8 @@ async function check(browser, phone) {
   const children = list.locator(".debaters .ds"), labels = children.locator(".label > span:nth-child(2)");
   const panes = () => page.evaluate(() => desk.panes.slice(0,desk.preset).map(p => p.s.name));
   assert.deepEqual(await list.locator(".ds, [data-debate]").evaluateAll(els => els.map(e => e.dataset.name || e.dataset.debate)),
-    ["old","layout","layout-main","layout-claude","layout-codex","layout-gemini","layout","notes"].map(n => pre+n));
+    // "old" was listed before: it keeps its place and the new sessions join above it
+    ["notes","layout","layout-main","layout-claude","layout-codex","layout-gemini","layout","old"].map(n => pre+n));
   assert.deepEqual(await labels.allTextContents(), phone ? ["메인","Claude","Codex","Gemini","진행 상황"] : ["Main","Claude","Codex","Gemini","Progress"]);
   assert.equal(await children.first().locator("[data-open]").getAttribute("aria-label"), "layout-main");
   assert.equal(await list.locator(".dg > .ds").count(), 2);

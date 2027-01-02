@@ -4440,8 +4440,9 @@ async function loadHistory() {
     folders.filter((f) => f.cwd !== WIN_GROUP).map(linuxFolder), () => desk.history.filter((f) => f.pc));
   try {
     desk.history = [...(await api("/api/history")).folders, ...(remote ? await remote : [])];
+    desk.historyLoaded = true;
     renderDesk();
-  } catch { /* the sidebar still shows live sessions */ }
+  } catch { desk.historyLoaded = true; /* the sidebar still shows live sessions */ }
 }
 
 async function morePast(cwd) {
@@ -4470,8 +4471,17 @@ function useFolder(name) {
   if (s) setMyFolder(groupKey(s), true);
 }
 
-// one group per folder (live sessions + past conversations): folders never dragged come first, most
-// recently active first, then the order saved by dragging folder headers ("deskOrder")
+// one group per folder (live sessions + past conversations): folders never dragged come first, then the order saved
+// by dragging folder headers ("deskOrder"). Recency orders folders and the sessions in them only when the page
+// starts (user decision 2027-01-02: a list that re-sorted itself moved things away from where the user remembered
+// them, and re-sorting when the app is reopened is enough). Until then a row keeps its place, and a new one joins the top.
+const placed = new Map(); // folder path or "s:" + session name -> its place, lower is higher up
+function keepPlace(items, key, time) {
+  const fresh = items.filter((x) => !placed.has(key(x))).sort((a, b) => (time(b) || 0) - (time(a) || 0)); // ties keep the server's order
+  const top = -(placed.size + fresh.length);
+  fresh.forEach((x, i) => placed.set(key(x), top + i));
+  return items.sort((a, b) => placed.get(key(a)) - placed.get(key(b)));
+}
 function deskGroups() {
   const groups = new Map();
   const get = (cwd) => groups.get(cwd) || groups.set(cwd, { cwd, t: 0, live: [], past: null }).get(cwd);
@@ -4479,7 +4489,10 @@ function deskGroups() {
   for (const f of desk.history) { const g = get(f.cwd); g.past = f; g.t = Math.max(g.t, f.mtime); }
   const order = loadJSON("deskOrder", []);
   const rank = (g) => { const i = order.indexOf(g.cwd); return i < 0 ? -1 : i; };
-  return [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.t - a.t);
+  // not before the history is in: its folders would all count as new and land above the open ones
+  if (!desk.historyLoaded) return [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.t - a.t);
+  for (const g of groups.values()) keepPlace(g.live, (x) => "s:" + x.name, (x) => x.activity);
+  return keepPlace([...groups.values()], (g) => g.cwd, (g) => g.t).sort((a, b) => rank(a) - rank(b));
 }
 
 async function saveProjectName(key, name) {
