@@ -44,7 +44,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 WINDOWS = os.name == "nt"
-WINDOWS_VERSION = "0.2.0-beta.7"  # the Windows desktop release; windows/build.ps1 passes it to the installer
+WINDOWS_VERSION = "0.2.0-beta.8"  # the Windows desktop release; windows/build.ps1 passes it to the installer
 if WINDOWS:
     from . import native
 else:
