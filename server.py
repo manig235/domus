@@ -3641,11 +3641,14 @@ def api_away(name: str, body: Away):
     return {"away": body.on}
 
 
-def away_judge(name: str, prompt: str, message: str, config: str = "") -> str | None:
-    """The reason to keep going, or None to let the agent stop (also on any failure)."""
+def away_judge(name: str, prompt: str, message: str, config: str = "", shadow: bool = False) -> str | None:
+    """The reason to keep going, "" to let the agent stop (also on any failure), or None when Away is off.
+    A shadow judgment is only logged: it shows what Away would have done in a session where it is off."""
     try:
         pane = find_pane(name)
-        if not pane or not pane.get("away") or not message:
+        if not pane or not message or (shadow and pane.get("debate")):  # a debate's messages come from its script
+            return ""
+        if not shadow and not pane.get("away"):
             return None
         rules = []
         for folder in dict.fromkeys((HOME.resolve(), Path(pane["path"]).resolve())):
@@ -3659,11 +3662,12 @@ def away_judge(name: str, prompt: str, message: str, config: str = "") -> str | 
         still = find_pane(name)  # the user may have switched Away off meanwhile
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         print("away_judge:", repr(e)[:200])
-        return None
-    go = isinstance(verdict, dict) and verdict.get("continue") is True and bool(still and still.get("away"))
+        return ""
+    go = isinstance(verdict, dict) and verdict.get("continue") is True and (shadow or bool(still and still.get("away")))
     reason = " ".join(str(verdict.get("reason") or "").split())[:100] if isinstance(verdict, dict) else ""
-    log_decision(session=name, path=pane["path"], go=go, reason=reason, message=message[-500:])  # the question is at the end
-    return (reason or "unfinished work") if go else None
+    log_decision(session=name, path=pane["path"], go=go, reason=reason, shadow=shadow,
+                 message=message[-500:])  # the question is at the end
+    return (reason or "unfinished work") if go and not shadow else ""
 
 
 @app.post("/api/notify")
@@ -3677,20 +3681,24 @@ async def api_notify(body: Notify, request: Request):
         if _turns.get(name, {}).get("judged"):
             log_decision(session=name, reply=body.prompt[:500])
         _turns[name] = {"prompt": body.prompt, "why": []}
+    shadow = None
     if body.kind == "stop":
         turn = _turns.setdefault(name, {"prompt": "", "why": []})
         if body.judge and len(turn["why"]) < AWAY_LIMIT:
             why = await asyncio.to_thread(away_judge, name, turn["prompt"], message, body.config)
             turn["judged"] = True
+            if why is None:  # user decision 2027-01-03: judge the other sessions too, after the alert, for the log only
+                shadow = (name, turn["prompt"], message, body.config, True)
             if why:
                 turn["why"].append(why)
                 set_status(name, "running")
                 return {"ok": True, "continue": AWAY_GO.format(why=why)}
         if turn["why"]:
             message = f"Continued {len(turn['why'])}× while away ({' / '.join(turn['why'])}). {message}"
-    if not (await report_stop(name, message) if body.kind == "stop" else set_status(name, body.kind, message)):
-        return {"ok": True}
-    return {"ok": True, "listeners": len(_listeners)}
+    sent = await report_stop(name, message) if body.kind == "stop" else set_status(name, body.kind, message)
+    if shadow:
+        asyncio.get_running_loop().run_in_executor(None, away_judge, *shadow)
+    return {"ok": True, "listeners": len(_listeners)} if sent else {"ok": True}
 
 
 # Codex CLI has no hooks for this, so its status comes from tailing its rollout files.

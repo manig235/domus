@@ -43,14 +43,26 @@ with patch.object(server, "find_pane", return_value=pane), patch.object(server, 
     # it stops when the switch is off, the hook says not to judge, or the model fails or says anything but true
     calls = model.call_count
     assert "continue" not in notify(message="m")
-    with patch.dict(pane, away=False):
-        assert "continue" not in notify(message="m", judge=True)
     assert model.call_count == calls
     for bad in (None, "no json", "[]", '{"continue": "true"}', '{"continue": false, "reason": "choice"}'):
         model.return_value = bad
         assert "continue" not in notify(message="m", judge=True), bad
     last = json.loads(server.DECISIONS.read_text().splitlines()[-1])
-    assert last["go"] is False and last["reason"] == "choice"
+    assert last["go"] is False and last["reason"] == "choice" and last["shadow"] is False
+
+    # with Away off the judgment is only logged, after the alert; a debate's sessions are left alone
+    model.return_value = go
+    with patch.dict(pane, away=False):
+        count, seen = len(server._events), []
+        model.side_effect = lambda *a, **k: seen.append(len(server._events)) or go
+        assert "continue" not in notify(message="shall I push?", judge=True)  # asyncio.run waits for the judge's thread
+        assert seen == [count + 1]  # judged once, after the alert
+        last = json.loads(server.DECISIONS.read_text().splitlines()[-1])
+        assert last["go"] is True and last["shadow"] is True and last["message"] == "shall I push?"
+        with patch.dict(pane, debate="d"):
+            notify(message="round 2", judge=True)
+            assert len(seen) == 1
+    model.side_effect = None
     model.side_effect = server.subprocess.TimeoutExpired("claude", 45)
     assert "continue" not in notify(message="m", judge=True)
 
