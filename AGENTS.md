@@ -69,6 +69,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
   - One hook judges first and alerts second. A separate Stop hook would run in parallel, so the phone would get "done" for a turn that goes on. The Stop hook needs a 60 s timeout in `~/.claude/settings.json`.
   - The judge reads `~/AGENTS.md` and the project's `AGENTS.md`, so a rule like "push without asking" there makes it continue more often.
   - On 60 past stops where the user answered "go", it continued 8. Most of the rest were push, release or delete questions.
+  - Each judgment (go or stop, its reason, the end of the agent's message) and the user's next message are appended to `decisions.jsonl` beside `idle-days.json`. Why: it shows which questions the user always answers "go" to, and those belong in that project's `AGENTS.md` as allowed without asking.
 - **Running includes subagents** (user decision 2026-12-24): a Claude or Codex session whose own turn ended shows Running while a subagent it started still works (`shown_status`). `_status` keeps what the agent reported.
 - **"Done" waits for subagents** (user decision 2026-12-24): the alert is held while they work, then the agent's next stop alerts. If they end or stall without waking the agent, `release_held` sends it after about 30 s. Known cost: a question the agent asked meanwhile alerts late too. Approval alerts are never held.
 - **Missed alerts** (user decision 2026-12-22): an alert is sent once more after 10 minutes unless the user looked at the session (`/seen`) or answered. On desktop only input counts as looking, because the window can stay open with nobody there.
@@ -125,3 +126,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
 - A browser cannot open Explorer by itself. The server opens it through `pc`; when that fails, clicking a folder copies `\\<share host>\home\<folder>` and also tries the optional `domus-folder` helper. The share host is "Windows share" in Settings (per browser), defaulting to the Tailscale IPv4 the Linux server reports, then the page host. Why: the user did not want to install an app on every PC, and reaches Samba by Tailscale IP (Windows keys saved logins by server name).
 - The Windows browser helper accepts relative folders only. The server and home share belong to local setup, never to the incoming link.
 - Transcript is the concise conversation view. Prefer the provider's phase or tool metadata to guessing from prose, because a genuine answer may sound like a progress update.
+
+## In progress
+
+AI managing AI (user go-ahead 2027-01-03): widen the Away judge instead of building an orchestrator. Order: (1) decision log, done; (2) per-project "allowed without asking" rules chosen from that log; (3) a "verify" verdict: another model checks the diff and tests before the "done" alert; (4) a debate only when author and verifier still disagree; (5) one inbox for the questions waiting in all sessions; (6) goal-level distribution across sessions last, maybe never. Payments, deleting, sending and credentials always stay with the user.

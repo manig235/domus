@@ -16,6 +16,7 @@ import server  # noqa: E402
 
 local = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
 pane = {"name": "s", "agent": "claude", "path": tempfile.mkdtemp(), "away": True}
+server.DECISIONS = Path(tempfile.mkdtemp()) / "decisions.jsonl"  # not the real log
 
 
 def notify(**kw):
@@ -34,6 +35,9 @@ with patch.object(server, "find_pane", return_value=pane), patch.object(server, 
     assert model.call_count == server.AWAY_LIMIT
     assert server._events[-1]["message"].startswith(f"Continued {server.AWAY_LIMIT}× while away (steps 3 and 4 left /")
     notify(kind="running", prompt="next")  # a new user message starts a new count
+    log = [json.loads(line) for line in server.DECISIONS.read_text().splitlines()]  # each judgment, then the user's reply
+    assert len(log) == server.AWAY_LIMIT + 1 and log[-1]["reply"] == "next"
+    assert log[0]["go"] is True and log[0]["reason"] == "steps 3 and 4 left" and log[0]["message"] == "1 and 2 done"
     assert "continue" in notify(message="half done", judge=True)
 
     # it stops when the switch is off, the hook says not to judge, or the model fails or says anything but true
@@ -45,6 +49,8 @@ with patch.object(server, "find_pane", return_value=pane), patch.object(server, 
     for bad in (None, "no json", "[]", '{"continue": "true"}', '{"continue": false, "reason": "choice"}'):
         model.return_value = bad
         assert "continue" not in notify(message="m", judge=True), bad
+    last = json.loads(server.DECISIONS.read_text().splitlines()[-1])
+    assert last["go"] is False and last["reason"] == "choice"
     model.side_effect = server.subprocess.TimeoutExpired("claude", 45)
     assert "continue" not in notify(message="m", judge=True)
 
