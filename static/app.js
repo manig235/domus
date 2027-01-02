@@ -314,6 +314,9 @@ function syncRewriteSettings() {
     }
   }
 }
+$("#setup-idle").addEventListener("change", (e) => {
+  api("/api/idle", { method: "POST", body: JSON.stringify({ days: +e.target.value }) }).catch((err) => toast(err.message, "negative"));
+});
 rewriteSelect.addEventListener("change", () => {
   localStorage.setItem(rewriteKey, rewriteSelect.value);
   syncRewriteSettings();
@@ -383,7 +386,10 @@ setupStart.addEventListener("click", () => {
 /* ------------------------------------------------------------ home */
 async function loadSessions() {
   try {
-    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", linuxState = null, home = "", shareHost: autoShare = "", coach: sharedCoach, web } = await api("/api/sessions");
+    const { sessions, windowsLocal: local, projectNames = {}, linuxServer: lx = "", linuxState = null, home = "", shareHost: autoShare = "", coach: sharedCoach, web, idleDays } = await api("/api/sessions");
+    // shortcut: the Windows app has no row for its Linux server's setting; add /api/linux/idle when that is wanted
+    $("#setup-idle-row").hidden = idleDays === undefined;
+    if (idleDays !== undefined && document.activeElement !== $("#setup-idle")) $("#setup-idle").value = idleDays;
     state.web ??= web;
     state.stale = web !== state.web;
     if (!local) syncCoach(sharedCoach);

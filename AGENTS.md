@@ -81,6 +81,7 @@ After a change, finish the whole loop without asking. Why: the user once had to 
   - The PyPI package has no `debate.py`, because it lacks the status hooks the script waits for. `/api/profiles` reports `debate`, and the form hides the option without it.
   - Pitfall (2026-12-29): a `domus` restart once killed a running debate. The script now waits up to 3 min for Domus (a restart takes up to 90 s while a page is open), and judges "done" from a still screen because the restart forgets the status.
   - Antigravity asks to trust each new folder. The script alerts and waits; it never answers that prompt itself.
+- **Reopening after a reboot** (user decision 2027-01-02): a reboot ends tmux, so Domus saves the open sessions every 30 s (`open-sessions.json`) and, when the boot id has changed, reopens those used in the last 3 days with the same name and conversation. Not all of them: about 57 Claude sessions were probably open before that reboot, and the server had stalled. Shells are not reopened, nor sessions Domus didn't create (no `@agent`), because their own service starts them. The list is not saved while systemd is shutting down, because the sessions end one by one.
 - **Choice prompts:** `screen_choices` reads them off the tmux screen and shows them as buttons. These are Claude permission and `AskUserQuestion` prompts, and Codex approvals. Antigravity's `ask_question` layout is not handled yet.
 
 ## Chat, terminal and links

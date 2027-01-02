@@ -81,7 +81,8 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows: start console
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     tasks = [asyncio.create_task(codex_watch()), asyncio.create_task(remind_watch()), asyncio.create_task(tokens_watch()),
-             asyncio.create_task(usage_watch())]
+             asyncio.create_task(usage_watch()), asyncio.create_task(idle_watch()),
+             asyncio.create_task(reboot_watch())]
     yield
     for task in tasks:
         task.cancel()
@@ -451,8 +452,148 @@ def api_sessions():
     if WINDOWS:
         result.update(windowsLocal=True, home=str(HOME), linuxServer=linux_target(), linuxState=linux_state())
     else:
-        result.update(shareHost=share_host(), coach=coach_active())
+        result.update(shareHost=share_host(), coach=coach_active(), idleDays=idle_days())
     return result
+
+
+# Unused sessions end by themselves (user decision 2027-01-02: old sessions piled up in the list; 3 days by default,
+# one setting for every device). The conversation stays in the history, so only the terminal is lost.
+IDLE_FILE = PROFILE_ROOT.parent / "idle-days.json"
+IDLE_CHOICES = (0, 1, 3, 7)      # 0: never
+
+
+class IdleDays(BaseModel):
+    days: int
+
+
+def idle_days() -> int:
+    days = _load_json(IDLE_FILE).get("days")
+    return days if days in IDLE_CHOICES else 3
+
+
+@app.post("/api/idle")
+def set_idle_days(body: IdleDays):
+    if body.days not in IDLE_CHOICES:
+        raise HTTPException(400, "Choose 0, 1, 3 or 7 days.")
+    IDLE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    IDLE_FILE.write_text(json.dumps({"days": body.days}), encoding="utf-8")
+    return {"days": body.days}
+
+
+def last_used(s: dict) -> float:
+    """When the conversation last got a message. Screen output doesn't count for an agent: its status line redraws by itself."""
+    used = s["activity"]
+    if s.get("agent") in ("claude", "codex", "gemini"):
+        with contextlib.suppress(OSError, AttributeError):  # no transcript yet: None has no stat
+            f = transcript_for(s)
+            used = f.stat().st_mtime
+            if s["agent"] == "claude":
+                # Claude Code touches the transcripts of idle sessions, so read the last entry's own time.
+                # No stamp in the tail (one huge entry) keeps the mtime, which only ends the session later.
+                with f.open("rb") as fh:
+                    fh.seek(max(0, f.stat().st_size - 200_000))
+                    stamps = re.findall(rb'"timestamp":"([0-9T:.-]+)Z"', fh.read())
+                if stamps:
+                    used = datetime.datetime.fromisoformat(stamps[-1].decode() + "+00:00").timestamp()
+    return max(used, s["created"], (_status.get(s["name"]) or {}).get("ts", 0))
+
+
+def idle_sessions(sessions: list[dict], now: float, days: int) -> list[str]:
+    """Sessions to end: unused for `days`, nobody attached, nothing running or waiting, and no program of the user's in front."""
+    out = []
+    for s in sessions:
+        if not days or s["attached"] or s["quiet"] or s["command"] not in AGENT_COMMANDS:
+            continue  # quiet: a debate in progress. Unknown command: a server or job the user started in a shell.
+        if now - last_used(s) < days * 86400:
+            continue
+        if (shown_status(s) or {}).get("state") in ("running", "waiting"):
+            continue
+        out.append(s["name"])
+    return out
+
+
+async def idle_watch() -> None:
+    while not WINDOWS:
+        await asyncio.sleep(600)
+        try:
+            for name in await asyncio.to_thread(lambda: idle_sessions(list_sessions(), time.time(), idle_days())):
+                print("idle_watch: ending", name)
+                await asyncio.to_thread(tmux, "kill-session", "-t", f"={name}")
+        except Exception as e:  # one bad pass shouldn't stop the watch for good
+            print("idle_watch:", repr(e))
+
+
+# A reboot ends tmux, so the list of open sessions is kept on disk and the recent ones are reopened at the next boot
+# (user decision 2027-01-02). Only recent ones: reopening dozens of old CLIs could fill the memory again.
+OPEN_FILE = PROFILE_ROOT.parent / "open-sessions.json"
+RESTORE_DAYS = 3
+
+
+def boot_id() -> str:
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def shutting_down() -> bool:
+    with contextlib.suppress(OSError):  # no systemd
+        return run("systemctl", "--user", "is-system-running").stdout.strip() == "stopping"
+    return False
+
+
+def save_open_sessions() -> None:
+    tagged = run(TMUX, "list-sessions", "-F", "#{session_name}\t#{@agent}")
+    if tagged.returncode:
+        return  # no tmux: a shutdown ends it before Domus, and an empty list must not replace the real one
+    # without @agent Domus didn't create it: its own service starts it again
+    ours = {name for name, agent in (line.split("\t") for line in tagged.stdout.splitlines()) if agent}
+    out = []
+    for s in list_sessions():
+        if s["name"] in ours and s["agent"] in ("claude", "codex", "gemini") and (f := transcript_for(s)):
+            out.append({**{k: s[k] for k in ("name", "agent", "model", "effort", "profile", "away", "debate")},
+                        "file": str(f), "used": last_used(s)})
+    if shutting_down():
+        return  # systemd ends the sessions one by one while Domus still runs: this list may already lack some
+    OPEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = OPEN_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"boot": boot_id(), "sessions": out}), encoding="utf-8")
+    tmp.replace(OPEN_FILE)  # a power cut mid-write keeps the old list
+
+
+def sessions_to_restore(saved: dict, boot: str, now: float) -> list[dict]:
+    """Recently used sessions of an earlier boot; none when only Domus restarted."""
+    if saved.get("boot", boot) == boot:
+        return []
+    return [s for s in saved["sessions"] if now - s["used"] < RESTORE_DAYS * 86400]
+
+
+def restore_session(s: dict) -> None:
+    if s["file"] in {str(transcript_for(x)) for x in list_sessions() if x["agent"] == s["agent"]}:
+        return  # the user already reopened it
+    past = next((e for e in history_index(include_hidden=True) if e["file"] == s["file"]), None)
+    if not past:
+        return  # no message was ever sent
+    # shortcut: a session started on a chosen cswap account comes back on Auto; store the account in tmux if that bites
+    api_create(NewSession(name=s["name"], resume=past["id"], model=s["model"], effort=s["effort"], profile=s["profile"]))
+    for option, value in (("@away", "1" if s["away"] else ""), ("@debate", s["debate"])):
+        if value:
+            tmux("set-option", "-t", f"={s['name']}:", option, value)
+
+
+async def reboot_watch() -> None:
+    if not sys.platform.startswith("linux"):
+        return
+    for s in sessions_to_restore(_load_json(OPEN_FILE), boot_id(), time.time()):
+        await asyncio.sleep(3)  # one CLI at a time
+        try:
+            await asyncio.to_thread(restore_session, s)
+            print("reboot_watch: reopened", s["name"])
+        except Exception as e:  # one that can't reopen must not keep the others closed
+            print("reboot_watch:", s["name"], repr(e))
+    while True:
+        try:
+            await asyncio.to_thread(save_open_sessions)
+        except Exception as e:
+            print("reboot_watch:", repr(e))
+        await asyncio.sleep(30)
 
 
 _share: tuple[float, str] = (0.0, "")
