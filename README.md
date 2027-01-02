@@ -4,7 +4,8 @@
 
 Manage Claude Code, Codex, Gemini (Antigravity CLI) and shell sessions from one workspace.
 Open projects side by side, choose a profile for each session and pick up conversations
-from another device. Local sessions use ConPTY on Windows and tmux on Linux and macOS.
+from another device. [Use several accounts](#manage-accounts-from-a-phone-or-desktop) side by side,
+such as work and personal. Local sessions use ConPTY on Windows and tmux on Linux and macOS.
 
 ![Domus showing two example coding sessions](docs/desktop.png)
 

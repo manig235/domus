@@ -92,10 +92,13 @@ const KO = {
   "Optional Language Coach": "언어 코치 (선택)",
   "Get English grammar notes and translations under your messages in Chat view.": "채팅에서 내 메시지 아래에 영어 문법 설명과 번역을 보여줘요.",
   "Coach settings": "코치 설정",
+  "Use several accounts": "여러 계정 사용",
+  "Keep work and personal accounts side by side and pick one for each new session. Add Codex and Gemini accounts in Manage accounts. Claude accounts need <code>cswap</code> on Linux or macOS.":
+    "업무용과 개인용 계정을 함께 두고, 새 세션마다 쓸 계정을 고를 수 있어요. Codex와 Gemini 계정은 계정 관리에서 추가하세요. Claude 계정을 여러 개 쓰려면 Linux나 macOS에 <code>cswap</code>이 필요해요.",
   "Tools on the session host": "세션 컴퓨터에 설치된 도구",
   "Optional agent sign-in": "에이전트 로그인 (선택)",
-  "Sign in to Claude, Codex, or Antigravity (<code>agy</code>) on the session host before choosing that agent in New session. Open Manage accounts to add Codex or Gemini profiles. Claude can use <code>cswap</code> for multiple accounts.":
-    "새 세션에서 Claude, Codex, Antigravity(<code>agy</code>)를 쓰려면 먼저 세션 컴퓨터에서 로그인해 주세요. Codex와 Gemini 프로필은 계정 관리에서 추가할 수 있어요. Claude는 <code>cswap</code>으로 여러 계정을 쓸 수 있어요.",
+  "Sign in to Claude, Codex, or Antigravity (<code>agy</code>) on the session host before choosing that agent in New session.":
+    "새 세션에서 Claude, Codex, Antigravity(<code>agy</code>)를 쓰려면 먼저 세션 컴퓨터에서 로그인해 주세요.",
   "Optional remote host": "원격 컴퓨터 (선택)",
   "Install Domus and tmux on a remote Linux host. On the computer with OpenSSH, run <code>domus --ssh user@host</code> and open the private link it prints.":
     "원격 Linux 컴퓨터에 Domus와 tmux를 설치하세요. 그다음 OpenSSH가 있는 컴퓨터에서 <code>domus --ssh user@host</code>를 실행하고, 출력된 비공개 링크를 열면 돼요.",

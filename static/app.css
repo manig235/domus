@@ -721,8 +721,8 @@ dialog::backdrop { background: var(--dimmer); }
 .composer .rewrite[hidden] { display: none; }
 .composer .rewrite[aria-pressed="true"] { color: var(--fg-brand); background: var(--segment-active); }
 .composer .rewrite svg { width: 20px; height: 20px; }
-.setup-body :is(.setup-rewrite, .setup-coach) { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--surface-secondary); }
-#setup-coach { margin-top: 8px; }
+.setup-body :is(.setup-rewrite, .setup-coach, .setup-accounts) { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--surface-secondary); }
+#setup-coach, #setup-accounts { margin-top: 8px; }
 #setup-status:empty, .setup-tools:empty { display: none; }
 .setup-tools {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
@@ -730,7 +730,7 @@ dialog::backdrop { background: var(--dimmer); }
 }
 .setup-tools li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 8px; background: var(--surface-secondary); border-radius: 8px; }
 .setup-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line-tertiary); padding: 12px 20px 16px; }
-.switch-row .icon, #setup-coach .icon { width: 16px; height: 16px; }
+.switch-row .icon, #setup-coach .icon, #setup-accounts .icon { width: 16px; height: 16px; }
 .setup-options .switch-row { width: 100%; min-height: 44px; padding-inline: 12px; color: var(--fg-primary); }
 body.desktop .setup-options .switch-row { min-height: 36px; padding-block: 2px; }
 .setup-options span { flex: none; }

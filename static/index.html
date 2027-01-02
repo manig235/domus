@@ -212,40 +212,6 @@
   </div>
 </div>
 
-<dialog id="account-dialog" aria-labelledby="account-title">
-  <header class="account-head">
-    <h2 class="t-heading2" id="account-title">Accounts</h2>
-    <button type="button" class="icon-btn" id="account-close" aria-label="Close accounts" autofocus></button>
-  </header>
-  <div class="account-body">
-    <div id="account-main">
-      <button type="button" class="btn md solid primary" id="add-profile">Add profile</button>
-      <div id="profile-list"></div>
-    </div>
-    <form id="profile-editor" autocomplete="off" hidden>
-      <p class="t-body2" id="profile-remove-message" hidden></p>
-      <div id="profile-fields">
-        <div class="form-control" id="profile-agent-field">
-          <label for="profile-agent">Agent</label>
-          <select class="sel" id="profile-agent">
-            <option value="codex">Codex</option>
-            <option value="gemini">Gemini</option>
-          </select>
-        </div>
-        <div class="form-control">
-          <label for="profile-label">Profile name</label>
-          <div class="text-field"><input id="profile-label" required spellcheck="false"></div>
-        </div>
-      </div>
-      <div class="account-actions">
-        <button type="button" class="btn md outlined assistive" id="profile-back">Cancel</button>
-        <button type="submit" class="btn md solid primary" id="profile-save">Add profile</button>
-      </div>
-    </form>
-    <p class="t-body2" id="account-status" role="status"></p>
-  </div>
-</dialog>
-
 <dialog id="setup-dialog" aria-labelledby="setup-title" aria-describedby="setup-intro">
   <header class="account-head">
     <h2 class="t-heading2" id="setup-title" tabindex="-1" autofocus>Settings</h2>
@@ -293,6 +259,11 @@
       <p class="t-label2">Get English grammar notes and translations under your messages in Chat view.</p>
       <button type="button" class="btn sm outlined assistive" id="setup-coach" aria-haspopup="dialog"><span>Coach settings</span><b class="t-caption1" id="setup-coach-status">Off</b></button>
     </section>
+    <section class="setup-accounts" aria-labelledby="setup-accounts-title">
+      <h3 class="t-label1" id="setup-accounts-title">Use several accounts</h3>
+      <p class="t-label2" data-html>Keep work and personal accounts side by side and pick one for each new session. Add Codex and Gemini accounts in Manage accounts. Claude accounts need <code>cswap</code> on Linux or macOS.</p>
+      <button type="button" class="btn sm outlined assistive" id="setup-accounts" aria-haspopup="dialog"><span>Manage accounts</span></button>
+    </section>
     <p class="setup-tagline">Many agents. One home.</p>
     <p id="setup-intro">Start with a shell on the machine running Domus. Choose a folder, name your session, and select Create.</p>
     <section aria-labelledby="setup-tools-title">
@@ -302,7 +273,7 @@
     </section>
     <section aria-labelledby="setup-agents-title">
       <h3 class="t-label1" id="setup-agents-title">Optional agent sign-in</h3>
-      <p data-html>Sign in to Claude, Codex, or Antigravity (<code>agy</code>) on the session host before choosing that agent in New session. Open Manage accounts to add Codex or Gemini profiles. Claude can use <code>cswap</code> for multiple accounts.</p>
+      <p data-html>Sign in to Claude, Codex, or Antigravity (<code>agy</code>) on the session host before choosing that agent in New session.</p>
     </section>
     <section aria-labelledby="setup-ssh-title">
       <h3 class="t-label1" id="setup-ssh-title">Optional remote host</h3>
@@ -314,6 +285,40 @@
     <button type="button" class="btn md outlined assistive" id="setup-dismiss">Done</button>
     <button type="button" class="btn md solid primary" id="setup-start">New shell session</button>
   </footer>
+</dialog>
+
+<dialog id="account-dialog" aria-labelledby="account-title">
+  <header class="account-head">
+    <h2 class="t-heading2" id="account-title">Accounts</h2>
+    <button type="button" class="icon-btn" id="account-close" aria-label="Close accounts" autofocus></button>
+  </header>
+  <div class="account-body">
+    <div id="account-main">
+      <button type="button" class="btn md solid primary" id="add-profile">Add profile</button>
+      <div id="profile-list"></div>
+    </div>
+    <form id="profile-editor" autocomplete="off" hidden>
+      <p class="t-body2" id="profile-remove-message" hidden></p>
+      <div id="profile-fields">
+        <div class="form-control" id="profile-agent-field">
+          <label for="profile-agent">Agent</label>
+          <select class="sel" id="profile-agent">
+            <option value="codex">Codex</option>
+            <option value="gemini">Gemini</option>
+          </select>
+        </div>
+        <div class="form-control">
+          <label for="profile-label">Profile name</label>
+          <div class="text-field"><input id="profile-label" required spellcheck="false"></div>
+        </div>
+      </div>
+      <div class="account-actions">
+        <button type="button" class="btn md outlined assistive" id="profile-back">Cancel</button>
+        <button type="submit" class="btn md solid primary" id="profile-save">Add profile</button>
+      </div>
+    </form>
+    <p class="t-body2" id="account-status" role="status"></p>
+  </div>
 </dialog>
 
 <dialog id="usage-dialog" aria-labelledby="usage-title">

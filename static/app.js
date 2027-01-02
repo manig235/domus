@@ -871,6 +871,8 @@ async function openAccounts() {
 
 $("#btn-accounts").addEventListener("click", openAccounts);
 $("#desk-accounts").addEventListener("click", openAccounts);
+$("#setup-accounts").insertAdjacentHTML("beforeend", I.chevronR);
+$("#setup-accounts").addEventListener("click", openAccounts);
 $("#account-close").addEventListener("click", () => accountDialog.close());
 $("#add-profile").addEventListener("click", () => profileView("add"));
 $("#profile-back").addEventListener("click", () => profileView());

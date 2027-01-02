@@ -47,6 +47,13 @@ const path = require("node:path");
   assert.equal(await page.evaluate(() => $("#usage-dialog").open), false);
   assert.equal(await back(), false);
 
+  // Accounts opens over the setup guide, and Back closes it first
+  await page.evaluate(() => openSetup());
+  await page.click("#setup-accounts");
+  assert.equal(await back(), true);
+  assert.deepEqual(await page.evaluate(() => [accountDialog.open, setupDialog.open]), [false, true]);
+  assert.equal(await back(), true);
+
   // a selection dragged over the top bar or the composer keeps to what the chat shows
   await page.evaluate(() => openSession("first", "chat"));
   await page.waitForSelector(".bubble.ai p");
