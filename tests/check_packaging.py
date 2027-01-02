@@ -43,7 +43,10 @@ def main():
     project = config["project"]
     dist = f"domus_agents-{project['version']}"
     runtime = {"launcher.py", "notify_hook.py", "server.py"}
-    assets = set(config["tool"]["setuptools"]["package-data"]["domus"])
+    found = {pattern: [path.relative_to(root).as_posix() for path in root.glob(pattern)]
+             for pattern in config["tool"]["setuptools"]["package-data"]["domus"]}
+    assert all(found.values()), found  # every pattern matches something
+    assets = {path for paths in found.values() for path in paths}
     assert assets and all(path.startswith("static/") for path in assets)
     source = runtime | assets | {
         "LICENSE", "MANIFEST.in", "PYPI.md", "README.md", "SECURITY.md", "_build.py", "pyproject.toml", "uv.lock",

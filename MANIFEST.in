@@ -18,3 +18,5 @@ include tests/screens/claude-trust.txt tests/screens/codex-approval.txt
 include windows/wm.cmd windows/wm.py
 include domus_agents.egg-info/PKG-INFO domus_agents.egg-info/SOURCES.txt domus_agents.egg-info/dependency_links.txt
 include domus_agents.egg-info/entry_points.txt domus_agents.egg-info/requires.txt domus_agents.egg-info/top_level.txt
+include static/vendor/katex/*.js static/vendor/katex/*.css static/vendor/katex/fonts/*.woff2
+include static/vendor/licenses/katex.txt

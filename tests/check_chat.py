@@ -663,22 +663,23 @@ with tempfile.TemporaryDirectory() as root:
 print("check_chat: ok (transcript and project labels)")
 
 # ---- the transcript a pane's own CLI holds open wins over "newest in the folder"
-with tempfile.TemporaryDirectory() as d:
-    root = Path(d) / "conversations"
-    (Path(d) / "presence").mkdir()
-    root.mkdir()
-    cid = "c19923e3-f8b5-4c65-9cf1-ee95a766ac72"
-    (root / f"{cid}.db").touch()
-    (root / "rollout-x.jsonl").write_text('{"payload": {"thread_source": "user", "source": "cli"}}\n')
-    os.utime(root / "rollout-x.jsonl", (1, 1))
-    # codex holds its subagents' rollouts open too; a newer one must not replace the main chat
-    (root / "rollout-sub.jsonl").write_text(
-        '{"payload": {"thread_source": "subagent", "source": {"subagent": {"thread_spawn": {}}}}}\n')
-    with open(Path(d) / "presence" / f"{cid}.lock", "w"), open(root / "rollout-x.jsonl"), open(root / "rollout-sub.jsonl"):
-        assert server.open_transcript(os.getpid(), "gemini", root) == root / f"{cid}.db"
-        assert server.open_transcript(os.getpid(), "codex", root) == root / "rollout-x.jsonl"
-    assert server.open_transcript(os.getpid(), "gemini", root) is None
-    assert server.open_transcript(0, "codex", root) is None
+if sys.platform == "linux":  # read from /proc
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d) / "conversations"
+        (Path(d) / "presence").mkdir()
+        root.mkdir()
+        cid = "c19923e3-f8b5-4c65-9cf1-ee95a766ac72"
+        (root / f"{cid}.db").touch()
+        (root / "rollout-x.jsonl").write_text('{"payload": {"thread_source": "user", "source": "cli"}}\n')
+        os.utime(root / "rollout-x.jsonl", (1, 1))
+        # codex holds its subagents' rollouts open too; a newer one must not replace the main chat
+        (root / "rollout-sub.jsonl").write_text(
+            '{"payload": {"thread_source": "subagent", "source": {"subagent": {"thread_spawn": {}}}}}\n')
+        with open(Path(d) / "presence" / f"{cid}.lock", "w"), open(root / "rollout-x.jsonl"), open(root / "rollout-sub.jsonl"):
+            assert server.open_transcript(os.getpid(), "gemini", root) == root / f"{cid}.db"
+            assert server.open_transcript(os.getpid(), "codex", root) == root / "rollout-x.jsonl"
+        assert server.open_transcript(os.getpid(), "gemini", root) is None
+        assert server.open_transcript(0, "codex", root) is None
 
 # ---- no message sent yet: an empty chat, not the one of another session in the same folder
 if sys.platform == "linux":
