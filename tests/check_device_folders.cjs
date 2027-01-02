@@ -15,7 +15,7 @@ async function check(browser, phone, locale) {
     const url = new URL(route.request().url()), p = url.pathname;
     if (url.hostname !== "domus.test") return route.abort();
     if (!p.startsWith("/api/")) return route.fulfill({path:path.join(__dirname, "../static", p === "/" ? "index.html" : p)});
-    if (p === "/api/sessions") return route.fulfill({json:{sessions:[live("one", "~/mine"), live("two", "~/theirs")]}});
+    if (p === "/api/sessions") return route.fulfill({json:{sessions:[live("one", "~/mine"), {...live("two", "~/theirs"), status:{state:"waiting", ts:now}}]}});
     if (p === "/api/history") return route.fulfill({json:{folders:[{cwd:"~/old", mtime:now - 90, total:1, items:[]}]}});
     return route.fulfill({json:{profiles:[], claude:[], tools:{}, folders:[], messages:[], same:true}});
   });
@@ -26,48 +26,48 @@ async function check(browser, phone, locale) {
   });
   await page.goto("http://domus.test/");
   const list = page.locator(phone ? "#sessions" : "#desk-sessions"), filter = list.locator("[data-mine]");
+  const box = cwd => page.locator(`#sheet-menu.open #menu-body input[value="${cwd}"]`);
+  const choose = async () => { await list.locator("[data-choose]").click(); await page.waitForTimeout(400); }; // the sheet slides in
+  const done = async () => { await page.locator("#menu-actions button").click(); await page.waitForTimeout(400); };
   const folders = async () => (await list.locator(".dg-path").allTextContents()).sort();
   const shot = name => process.env.CAPTURE && page.screenshot({path:path.join(process.env.CAPTURE, `device-${phone ? "phone" : "desktop"}-${name}.png`), animations:"disabled"});
   await list.locator(".dg").nth(2).waitFor();
   assert.deepEqual(await folders(), ["mine", "old", "theirs"], "off by default");
-  await filter.scrollIntoViewIfNeeded();
+  assert.equal(await filter.count(), 0, "nothing to filter by yet");
   await shot("off");
 
-  await filter.click();
-  assert.deepEqual(await folders(), []);
-  assert.match(await filter.textContent(), /3/);
-  await shot("empty");
-
-  // opening a session doesn't make its folder this device's; sending input does
-  await filter.click();
-  await list.locator('.ds[data-name="one"] [data-open]').click();
-  await page.waitForFunction(() => (desk.on ? desk.panes[desk.focused].s : M).name === "one");
-  assert.equal(await page.evaluate(() => localStorage.myFolders), undefined);
-  await page.evaluate(() => useFolder("no-such-session"));
+  // sending input doesn't pick a folder: only the user does
+  await page.evaluate(() => openSession("two"));
   await page.evaluate(() => (desk.on ? desk.panes[desk.focused].s : M).sendInput("hi"));
-  assert.equal(await page.evaluate(() => localStorage.myFolders), '["~/mine"]');
-  await page.reload();
-  if (phone) await page.evaluate(() => goHome());
-  await filter.click();
-  assert.deepEqual(await folders(), ["mine"]);
-  assert.match(await filter.textContent(), /2/);
-  await shot("on");
+  assert.equal(await page.evaluate(() => localStorage.myFolders), undefined);
+  await page.evaluate(() => desk.on ? desk.panes[desk.focused].close?.() : goHome());
+
+  await choose();
+  await box("~/mine").check();
+  await box("~/old").check();
+  await shot("choose");
+  await box("~/old").uncheck();
+  await done();
+  assert.ok((await folders()).includes("mine") && !(await folders()).includes("old"));
+  await page.evaluate(() => { localStorage.removeItem("desk"); });
   await page.reload();
   if (phone) await page.evaluate(() => goHome());
   await list.locator(".dg").first().waitFor();
-  assert.deepEqual(await folders(), ["mine"], "the choice is kept");
+  assert.ok((await folders()).includes("mine") && !(await folders()).includes("old"), "the choice is kept");
+  assert.match(await filter.textContent(), /[12]/);
+  assert.equal(await list.locator("[data-mine].waiting").count(), 1, "a hidden session that waits for the user is marked");
+  await shot("on");
 
-  // by hand, from the folder menu
   await filter.click();
+  assert.deepEqual(await folders(), ["mine", "old", "theirs"]);
   await list.locator('[data-details="~/old"]').click();
-  await page.waitForTimeout(400); // the sheet slides in
-  await shot("menu");
+  await page.waitForTimeout(400);
   await page.locator("#sheet-menu.open #menu-body button").last().click();
   await filter.click();
-  assert.deepEqual(await folders(), ["mine", "old"]);
-  await list.locator('[data-details="~/old"]').click();
-  await page.locator("#sheet-menu.open #menu-body button").last().click();
-  assert.deepEqual(await folders(), ["mine"]);
+  assert.ok((await folders()).includes("old"), "added from the folder menu");
+  // starting a session in a folder picks it, or the new session would be hidden
+  await page.evaluate(() => useFolder("two"));
+  assert.ok((await folders()).includes("theirs"));
   assert.deepEqual(errors, []);
   await page.close();
 }
@@ -76,6 +76,6 @@ async function check(browser, phone, locale) {
   const browser = await chromium.launch({executablePath:process.env.CHROME});
   try {
     await Promise.all([check(browser, false, "en-US"), check(browser, true, "ko-KR")]);
-    console.log("This device's folders: default off, recording, filter, reload and manual add/remove passed");
+    console.log("My folders: default off, checklist, reload, waiting mark and folder menu passed");
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

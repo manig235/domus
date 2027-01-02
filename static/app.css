@@ -924,7 +924,15 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 .dg-toggle svg { transition: transform 0.15s; }
 .dg-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .dg-more { padding-left: 32px; color: var(--fg-brand); }
-.dg-mine { margin-top: 8px; padding-left: 8px; }
+.dg-filter { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.dg-filter .dg-more { width: auto; padding-left: 8px; }
+/* a dot, not a badge: it must not push the list down when it appears */
+.dg-filter .waiting { position: relative; }
+.dg-filter .waiting::after { content: ""; position: absolute; top: 3px; right: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-cautionary); }
+label.browse-row { cursor: pointer; }
+label.browse-row:hover { background: var(--surface-tertiary); }
+label.browse-row input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--surface-brand); }
+label.browse-row small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--fg-tertiary); font-size: 12px; }
 .dg-new:hover, .dg-toggle:hover, .dg-more:hover, .dp:hover { background: var(--surface-tertiary); }
 .dpr { display: flex; align-items: center; border-radius: 10px; }
 .dpr.shown { background: var(--surface-secondary); }
@@ -989,6 +997,12 @@ body.popped :is(.desk-side, .desk-grip, [data-pop]) { display: none; }
 @media (max-width: 1199px) {
   .desk-grid[data-n="3"] { grid-template: 1fr 1fr / 1fr 1fr; }
   .desk-grid[data-n="3"] .pane:nth-child(3) { grid-column: span 2; }
+}
+/* a portrait monitor or a tall half-screen window: panes side by side would be too narrow to read */
+@media (orientation: portrait) {
+  .desk-grid[data-n="2"] { grid-template: 1fr 1fr / 1fr; }
+  body:not(.ipad) .desk-grid[data-n="3"] { grid-template: repeat(3, 1fr) / 1fr; }
+  body:not(.ipad) .desk-grid[data-n="3"] .pane:nth-child(3) { grid-column: auto; }
 }
 .desk-grid[data-n="4"] { grid-template: 1fr 1fr / 1fr 1fr; }
 .pane {
@@ -1162,9 +1176,6 @@ body.ipad .up-chip { max-width: 100%; }
   body.ipad .pane .composer { flex-wrap: wrap; }
   body.ipad .pane .field-dark { order: -1; flex-basis: 100%; }
   body.ipad .pane [data-go] { margin-left: auto; }
-}
-@media (orientation: portrait) {
-  body.ipad .desk-grid[data-n="2"] { grid-template: 1fr 1fr / 1fr; }
 }
 body.ipad.kb .desk-grid[data-n="4"] { grid-template-rows: 1fr; }
 body.ipad.kb .desk-grid[data-n="4"]:has(.focused:nth-child(-n+2)) .pane:nth-child(n+3),
