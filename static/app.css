@@ -418,6 +418,15 @@ a.cell { color: inherit; text-decoration: none; }
 .md code { font-family: var(--mono); font-size: 0.88em; background: var(--code-inline); padding: 1px 5px; border-radius: 5px; }
 .md pre { background: var(--code-block); padding: 10px 12px; border-radius: 10px; overflow-x: auto; white-space: pre; font-size: 12.5px; line-height: 1.45; }
 .md pre code { background: none; padding: 0; font-size: inherit; }
+/* copy a message (under its bubble) or a code block (its top right corner, which stays put while the code scrolls sideways) */
+.copy-b {
+  align-self: flex-start; margin: -4px 0 0 4px; padding: 6px; border: 0; border-radius: 8px; background: none;
+  color: var(--term-text); opacity: 0.45;
+}
+.copy-b.me { align-self: flex-end; margin: -4px 4px 0 0; }
+.copy-b svg.icon { width: 16px; height: 16px; }
+.copy-b:hover, .copy-b:active { opacity: 1; }
+.md pre .copy-b { position: sticky; float: right; right: 0; margin: -6px -8px 0 8px; background: var(--code-block); opacity: 0.7; }
 .md table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.88em; }
 .md th, .md td { border: 1px solid rgba(112, 115, 124, 0.35); padding: 4px 8px; text-align: left; vertical-align: top; }
 .md th { background: var(--surface-strong); }

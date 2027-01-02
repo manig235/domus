@@ -102,7 +102,7 @@ async function checkKeys(page) {
       assert.equal(await ko.evaluate(() => t("End “{name}”?", {name:"$& {name}"})), "“$& {name}” 세션을 종료할까요?");
       await ko.evaluate(() => { openSession("Files"); if (!desk.on) setView("chat"); });
       await ko.locator(".bubble.ai:visible").waitFor();
-      assert.deepEqual(await ko.locator(".chat-list:visible > *").allInnerTexts(), ["Cancel", "Done", "Settings", "컨텍스트를 압축했어요"]);
+      assert.deepEqual(await ko.locator(".chat-list:visible > :not(.copy-b)").allInnerTexts(), ["Cancel", "Done", "Settings", "컨텍스트를 압축했어요"]);
       await ko.evaluate(() => openTokenReport("Files"));
       await ko.getByText("세션을 찾을 수 없어요.").waitFor();
       await ko.click("#token-close");

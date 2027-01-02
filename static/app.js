@@ -32,6 +32,7 @@ const I = {
   open: svg('<path d="M14 4.5h5.5V10M19.5 4.5L11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>'),
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5.5 5 12.5 0 18M12 3c-5 5.5-5 12.5 0 18"/>'),
   text: svg('<path d="M4.5 6h15M4.5 10h15M4.5 14h10M4.5 18h7"/>'),
+  copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>'),
   chart: svg('<path d="M5 20v-7M12 20V4M19 20V9" stroke-width="3"/>'),
   check: svg('<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M8 12.3l2.7 2.7L16 9.7" stroke="#1b1c1e" stroke-width="2"/>'),
   upload: svg('<path d="M12 15.5V4.5M7 9l5-5 5 5"/><path d="M4.5 15v2.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V15"/>'),
@@ -182,7 +183,8 @@ function openSheet(el) {
   openSheetEl = el;
   el.style.transform = "";
   $("#scrim").classList.add("open");
-  requestAnimationFrame(() => el.classList.add("open"));
+  // closed again before this frame: adding the class then left the sheet on screen with nothing to close it
+  requestAnimationFrame(() => { if (openSheetEl === el) el.classList.add("open"); });
 }
 function closeSheet(instant) {
   if (!openSheetEl) return;
@@ -2024,6 +2026,13 @@ class Sess {
       if (link) { e.preventDefault(); openProjectFile(link.href); }
     });
     this.el.list.addEventListener("click", e => {
+      const copy = e.target.closest("[data-copy]");
+      if (copy) {
+        const text = copy.dataset.copy ? this.messages[copy.dataset.copy].text.replace(DEBATE_STEP, "") : copy.nextElementSibling.textContent;
+        navigator.clipboard.writeText(text).then(() => toast(t("Copied"), "positive"),
+          () => toast(t("Clipboard needs HTTPS. Select the text instead."), "cautionary"));
+        return;
+      }
       const link = e.target.closest("a[data-project-file]");
       if (link && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
         e.preventDefault();
@@ -2096,6 +2105,7 @@ class Sess {
   }
 
   renderChat(messages) {
+    this.messages = messages;
     const scope = this.past ? (this.past.host || this.past.sub ? null :
       {agent:this.past.agent, sid:this.past.id, profile:this.past.profile || "", ...(this.past.pc ? {pc:this.past.pc} : {})}) :
       this.name && !sessionInfo(this.name)?.host ? {session:bare(this.name), ...(onLinux(this.name) ? {pc:"linux"} : {})} : null;
@@ -2116,9 +2126,10 @@ class Sess {
         const previews = (m.previews || []).map(src => `<img class="chat-image" loading="lazy" src="${esc(src)}" alt="${t("Attached image")}">`).join("");
         const img = m.images ? `<span class="img">📷 ${m.images > 1 ? t("{n} images", { n: m.images }) : t("image")}</span>${m.text ? "\n" : ""}` : "";
         html.push(`<div class="bubble me">${img}${previews}${inline(esc(m.text), scope, false)}</div>`);
+        if (m.text) html.push(copyButton(t("Copy message"), i).replace("copy-b", "copy-b me"));
         if (m.fb) html.push(fbHTML(m.fb, `fb|${m.ts}|${i}`, this.openGroups));
       } else if (m.kind === "assistant") {
-        html.push(`<div class="bubble ai md">${md(m.text.replace(DEBATE_STEP, ""), scope)}</div>`);
+        html.push(`<div class="bubble ai md">${md(m.text.replace(DEBATE_STEP, ""), scope)}</div>${copyButton(t("Copy message"), i)}`);
       } else if (m.kind === "note") {
         html.push(`<div class="note">${esc(SERVER_NOTES[m.text] || m.text)}</div>`);
       }
@@ -2578,22 +2589,22 @@ const SERVER_NOTES = { "Context compacted": t("Context compacted"), "Background 
 
 // don't wipe a selection the user is making
 const selectingIn = (el) => { const sel = getSelection(); return !!sel && !sel.isCollapsed && el.contains(sel.anchorNode); };
-/* A selection begun in a transcript stays in it. A selection handle dragged over the top bar or the composer
-   otherwise selects everything up to that end of the transcript, and the phone can't scroll from there either. */
-let selScrolled = 0;
+/* A selection handle dragged over the top bar or the composer selects everything up to that end of the transcript,
+   and the phone can't scroll from there either. So while one end stays put (a drag: Select all moves both), the
+   moving end is kept to what the transcript shows, and the transcript scrolls a little instead. */
+let selAnchor = null, selScrolled = 0;
 document.addEventListener("selectionchange", () => {
-  const sel = getSelection();
-  if (!sel.rangeCount || sel.isCollapsed) return;
-  const boxOf = (n) => (n?.nodeType === 1 ? n : n?.parentElement)?.closest(".chat, #reader");
-  const a = boxOf(sel.anchorNode), f = boxOf(sel.focusNode), box = a || f;
-  if (!box || a === f) return;
-  const up = box.compareDocumentPosition(a ? sel.focusNode : sel.anchorNode) & Node.DOCUMENT_POSITION_PRECEDING;
+  const sel = getSelection(), last = selAnchor;
+  selAnchor = sel.rangeCount && !sel.isCollapsed ? [sel.anchorNode, sel.anchorOffset] : null;
+  if (!last || !selAnchor || last[0] !== selAnchor[0] || last[1] !== selAnchor[1]) return;
+  const box = (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)?.closest(".chat, #reader");
+  if (!box) return;
+  const range = sel.getRangeAt(0), up = range.startContainer === sel.focusNode && range.startOffset === sel.focusOffset;
+  const r = box.getBoundingClientRect(), q = range.getBoundingClientRect();
+  if (box.contains(sel.focusNode) && (up ? q.top > r.top - 48 : q.bottom < r.bottom + 48)) return;
   if (Date.now() - selScrolled > 60) { selScrolled = Date.now(); box.scrollBy(0, up ? -48 : 48); } // stands in for auto-scroll
-  const r = box.getBoundingClientRect();
   const edge = document.caretRangeFromPoint(up ? r.left + 12 : r.right - 12, up ? r.top + 2 : r.bottom - 2);
-  if (!edge || !box.contains(edge.startContainer)) return;
-  if (a) sel.setBaseAndExtent(sel.anchorNode, sel.anchorOffset, edge.startContainer, edge.startOffset);
-  else sel.setBaseAndExtent(edge.startContainer, edge.startOffset, sel.focusNode, sel.focusOffset);
+  if (edge && box.contains(edge.startContainer)) sel.setBaseAndExtent(sel.anchorNode, sel.anchorOffset, edge.startContainer, edge.startOffset);
 });
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 48;
 
@@ -3082,6 +3093,8 @@ function inline(t, scope, format = true) {
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[+i]);
 }
 
+// in a <pre>: copies its code. Elsewhere data-copy is the message's index (Sess.messages).
+const copyButton = (label, i = "") => `<button type="button" class="copy-b" data-copy="${i}" aria-label="${label}" title="${label}">${I.copy}</button>`;
 function md(src, scope) {
   const rich = text => inline(esc(text), scope);
   const out = [], math = [];
@@ -3092,7 +3105,7 @@ function md(src, scope) {
     if (idx % 3 === 2) {
       const pad = parts[idx - 1].length;
       const code = part.replace(/\n$/, "").split("\n").map((l) => l.slice(Math.min(pad, l.length - l.trimStart().length))).join("\n");
-      out.push(`<pre><code>${esc(code)}</code></pre>`);
+      out.push(`<pre>${copyButton(t("Copy code"))}<code>${esc(code)}</code></pre>`);
       return;
     }
     const lines = typeset(part, math).split("\n");

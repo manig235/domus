@@ -13,7 +13,8 @@ const path = require("node:path");
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.hostname !== "domus.test") return route.abort();
-    if (url.pathname.endsWith("/chat")) return route.fulfill({json:{version:"v1", transcript:true, status:{state:"done"},
+    if (url.pathname.endsWith("/chat")) return route.fulfill({json: url.searchParams.get("since") === "v1" ? {same:true, status:{state:"done"}} :
+      {version:"v1", transcript:true, status:{state:"done"},
       messages:[{kind:"user",text:"hello",ts:1},{kind:"assistant",text:long,ts:2}]}});
     if (url.pathname.startsWith("/api/")) return route.fulfill({json:{
       sessions:[{ name:"first", agent:"claude", path:"~/project", activity:1 }],
@@ -39,6 +40,8 @@ const path = require("node:path");
   await page.waitForFunction(() => openSheetEl);
   assert.equal(await back(), true);
   assert.equal(await page.evaluate(() => openSheetEl), null);
+  await page.waitForTimeout(100); // closed within the frame that opened it: it must not slide in afterwards
+  assert.equal(await page.evaluate(() => $("#sheet-new").classList.contains("open")), false);
   await page.evaluate(() => $("#usage-dialog").showModal());
   assert.equal(await back(), true);
   assert.equal(await page.evaluate(() => $("#usage-dialog").open), false);
@@ -61,6 +64,11 @@ const path = require("node:path");
     await page.waitForTimeout(80);
   }
   await page.mouse.up();
+  // Select all is not a drag: it keeps the whole chat
+  await page.evaluate(() => getSelection().selectAllChildren(chat));
+  await page.waitForTimeout(100);
+  assert.ok((await selected())[0] > all * 0.9, "Select all was cut short");
+  await page.evaluate(() => getSelection().removeAllRanges());
   // long press on a label selects nothing
   assert.equal(await page.evaluate(() => getComputedStyle($("#term-title")).userSelect), "none");
   assert.equal(await page.evaluate(() => getComputedStyle($(".bubble.ai")).userSelect), "text");
